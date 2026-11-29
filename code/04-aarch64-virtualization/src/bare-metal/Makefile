@@ -8,13 +8,17 @@ OBJDUMP := $(CROSS)objdump
 QEMU    ?= qemu-system-aarch64
 
 # -mgeneral-regs-only：本示例不使能 CPACR 的 FP/SIMD，禁止编译器用 FP 寄存器
+# NO_COLOR=1 编译期定义 -DNO_COLOR，关闭串口日志颜色
 CFLAGS  := -O2 -ffreestanding -nostdlib -nostartfiles -fno-stack-protector \
            -fno-pic -fno-pie -march=armv8-a -mgeneral-regs-only
+ifneq ($(NO_COLOR),)
+CFLAGS  += -DNO_COLOR
+endif
 
 SRCDIR  := .
 OUTDIR  := ../../build/bare-metal
 
-OBJS    := $(OUTDIR)/boot.o $(OUTDIR)/vector_table.o $(OUTDIR)/guest.o
+OBJS    := $(OUTDIR)/boot.o $(OUTDIR)/vector_table.o $(OUTDIR)/main.o
 TARGET  := $(OUTDIR)/kernel.elf
 
 .PHONY: all build run disasm clean
@@ -32,10 +36,11 @@ $(OUTDIR)/%.o: $(SRCDIR)/%.S | $(OUTDIR)
 $(OUTDIR)/%.o: $(SRCDIR)/%.c | $(OUTDIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-# virtualization=on 使 PE 从 EL2 启动；-semihosting 让程序末尾退出，无需 Ctrl-C
+# secure=on 使 PE 从 EL3 启动（演示 §12 安全 EL2）；virtualization=on 支持 EL2；
+# -cpu max 支持 VHE（§10）/SEL2（§12）等特性。程序末尾死循环，按 Ctrl-C 退出。
 run: $(TARGET)
-	$(QEMU) -machine virt,virtualization=on -cpu cortex-a53 -nographic \
-	        -monitor none -net none -semihosting -kernel $(TARGET)
+	$(QEMU) -machine virt,secure=on,virtualization=on -cpu max -nographic \
+	        -monitor none -net none -kernel $(TARGET)
 
 disasm: $(TARGET)
 	$(OBJDUMP) -d --no-show-raw-insn $(TARGET) > $(OUTDIR)/kernel.dis

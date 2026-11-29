@@ -17,7 +17,7 @@ if [[ "${1:-}" == "clean" ]]; then
     exit 0
 fi
 
-echo "编译 EL2 裸机虚拟化示例（陷阱机制）..."
+echo "编译 EL3 裸机虚拟化示例（stage2/陷阱/虚拟中断/定时器/VHE/嵌套/安全）..."
 make -C "$BM" build disasm
 
 echo
@@ -26,6 +26,6 @@ echo "  裸机示例 : $ROOT/build/bare-metal/（kernel.elf + kernel.dis）"
 
 if [[ "${1:-}" == "--run" ]]; then
     echo
-    echo "===== EL2 陷阱机制（WFI trap）====="
+    echo "===== EL3 虚拟化（stage2/陷阱/虚拟中断/定时器/VHE/嵌套/安全）====="
     make -C "$BM" run || true
 fi
