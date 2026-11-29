@@ -434,6 +434,21 @@ smc_handler:
 安全 EL2 执行 `smc` 回 EL3（同步异常，低 EL → 高 EL，走 +0x400），`smc_handler`
 把 `SCR_EL3.NS` 置 1 再 ERET 到 NS 的 EL2，完成"安全 EL2 → 非安全 EL2"切换。
 
+EL3 表的其余 15 个入口都接 `el3_unexpected_handler`——它不是"不使能"，而是
+**"未预期异常"的兜底死循环**：
+
+```asm
+el3_unexpected_handler:
+    wfe
+    b       el3_unexpected_handler   // 死循环：走到这里 = 程序出 bug
+```
+
+向量表**每个入口必须是"一条指令"**（不能空着，否则会被当垃圾指令执行），所以没写
+专门 handler 的入口也要"占位"。本示例 EL3 只可能收到 SMC 这一种异常，其余 15 种
+理论走不到，统一接到兜底死循环。真走到就是异常路由配错——对比 03 的
+`unexpected_handler` 会打印诊断信息（读 ESR/ELR），04 的 EL3 只是过渡阶段（进安全
+EL2 就跳走），就没配诊断打印。
+
 #### 11.2.2 EL2 表 + `sync_trap_handler`
 
 guest（EL1）的 WFI/ID 寄存器访问等被陷阱到 EL2 的 +0x400：
