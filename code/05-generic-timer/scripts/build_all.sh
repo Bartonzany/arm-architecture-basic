@@ -26,6 +26,6 @@ echo "  裸机示例 : $ROOT/build/bare-metal/（kernel.elf + kernel.dis）"
 
 if [[ "${1:-}" == "--run" ]]; then
     echo
-    echo "===== 通用定时器（CNTPS CVAL + CNTP TVAL + FIQ）====="
+    echo "===== 通用定时器（计数器 + CVAL/TVAL + 物理/虚拟定时器 + 外部定时器 + 事件流）====="
     make -C "$BM" run || true
 fi

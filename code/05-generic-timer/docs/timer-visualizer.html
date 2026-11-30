@@ -1,0 +1,972 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Arm 通用定时器可视化 — 单步执行模拟器</title>
+<style>
+:root{
+  --bg:#0d1117; --panel:#161b22; --panel2:#1c2129; --border:#30363d;
+  --text:#c9d1d9; --dim:#8b949e; --dimmer:#6e7681;
+  --el0:#2ee65a; --el1:#00d2ff; --el2:#ff5aff; --el3:#ffcd00;
+  --sync:#4696ff; --async:#ff9600; --irq:#ff4646; --ok:#32ff32;
+  --hl:#58a6ff; --hwbg:#2d1e2e;
+}
+*{box-sizing:border-box; margin:0; padding:0}
+body{
+  background:var(--bg); color:var(--text);
+  font:14px/1.5 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  height:100vh; display:grid; grid-template-rows:auto minmax(0,1fr) 232px; overflow:hidden;
+}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace}
+
+header{
+  display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+  padding:8px 12px; border-bottom:1px solid var(--border); background:var(--panel);
+}
+header h1{font-size:16px; font-weight:600; margin-right:6px}
+header h1 small{color:var(--dim); font-weight:400; font-size:12px; margin-left:8px}
+.btn{
+  background:#21262d; color:var(--text); border:1px solid var(--border); border-radius:6px;
+  padding:5px 14px; cursor:pointer; font-size:13px;
+}
+.btn:hover{background:#30363d; border-color:#8b949e}
+.btn.primary{background:#1f6feb; border-color:#1f6feb; color:#fff}
+.btn.primary:hover{background:#388bfd}
+#prog{color:var(--dim); font-size:13px; margin-left:auto}
+#speed{background:#21262d; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:4px 6px}
+.help{color:var(--dimmer); font-size:12px; width:100%}
+kbd{background:#21262d; border:1px solid var(--border); border-bottom-width:2px; border-radius:4px; padding:0 5px; font-size:12px}
+
+#main{display:grid; grid-template-columns:420px minmax(420px,1fr) 480px; gap:8px; padding:8px; min-height:0}
+#main>div{min-height:0; overflow-y:auto; overflow-x:hidden}
+::-webkit-scrollbar{width:8px; height:8px}
+::-webkit-scrollbar-thumb{background:#30363d; border-radius:4px}
+::-webkit-scrollbar-track{background:transparent}
+
+.panel{background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:10px; margin-bottom:8px}
+.panel h3{font-size:13px; color:var(--dim); font-weight:600; margin-bottom:8px; letter-spacing:.5px}
+
+#phases{display:flex; flex-wrap:wrap; gap:4px; margin-bottom:8px}
+.chip{background:#21262d; border:1px solid var(--border); border-radius:20px; padding:3px 11px; font-size:12px; cursor:pointer; color:var(--dim)}
+.chip:hover{color:var(--text); border-color:#8b949e}
+.chip.cur{color:#fff; background:#1f6feb33; border-color:var(--hl)}
+
+.trow{display:grid; grid-template-columns:78px 1fr; gap:6px; padding:2px 6px; border-radius:4px; cursor:pointer; font-family:ui-monospace,Consolas,monospace; font-size:12.5px; border-left:2px solid transparent}
+.trow:hover{background:#21262d}
+.trow .a{color:var(--dimmer)}
+.trow.cur{background:#1f6feb2b; border-left-color:var(--hl)}
+.trow.cur .a{color:var(--hl)}
+.trow.hw{background:var(--hwbg)}
+.trow.hw.cur{background:#5c1e2e; border-left-color:#ff7b9c}
+.trow.hw .c{color:#ffb3c8}
+.phdr{margin:8px 0 3px; padding:4px 7px; font-size:12px; color:#ff7bf5; font-weight:600; background:#21262d; border-radius:4px; border-left:2px solid #ff7bf5}
+.phdr small{color:var(--dimmer); font-weight:400}
+
+#elcol{position:relative; display:flex; flex-direction:column; gap:6px}
+.elrow{border:1px solid var(--border); border-radius:6px; padding:6px 10px; display:flex; align-items:center; gap:10px; background:var(--panel2); transition:all .25s}
+.elrow .nm{font-weight:700; width:42px}
+.elrow .ds{color:var(--dim); font-size:12px; flex:1; min-width:0}
+.elrow .sp{font-size:11.5px; color:var(--dimmer); font-family:ui-monospace,monospace; margin-left:auto; white-space:nowrap}
+.elrow[data-el="2"] .sp,.elrow[data-el="1"] .sp,.elrow[data-el="0"] .sp{display:none}
+.elrow[data-el="3"] .nm{color:var(--el3)} .elrow[data-el="2"] .nm{color:var(--el2)}
+.elrow[data-el="1"] .nm{color:var(--el1)} .elrow[data-el="0"] .nm{color:var(--el0)}
+.elrow.on{border-color:currentColor; box-shadow:0 0 12px -2px currentColor; background:#21262d}
+.elrow[data-el="3"].on{color:var(--el3)} .elrow[data-el="2"].on{color:var(--el2)}
+.elrow[data-el="1"].on{color:var(--el1)} .elrow[data-el="0"].on{color:var(--el0)}
+.elrow.on .ds{color:#adbac7} .elrow.on .sp{color:#8b949e}
+.sec{font-size:10.5px; font-weight:700; padding:1px 7px; border-radius:9px; border:1px solid var(--dimmer); color:var(--dimmer); white-space:nowrap}
+.sec.s{border-color:var(--el3); color:var(--el3); background:#2b2405}
+.sec.ns{border-color:var(--sync); color:var(--sync); background:#0e1f33}
+#secstate{font-size:12px; color:var(--dim); margin-top:2px}
+#secstate b{color:var(--el3)}
+#secstate b.ns{color:var(--sync)}
+.tbadge{
+  position:absolute; left:50%; transform:translateX(-50%); white-space:nowrap;
+  padding:2px 12px; border-radius:14px; font-size:12.5px; font-weight:600; z-index:5;
+  animation:tfade 1.3s ease forwards; pointer-events:none;
+}
+.tbadge.up{background:#5c1e2e; color:#ff8fae; border:1px solid #ff7b9c}
+.tbadge.down{background:#12233d; color:#7fb4ff; border:1px solid #58a6ff}
+@keyframes tfade{0%{opacity:0; transform:translateX(-50%) scale(.85)} 12%{opacity:1; transform:translateX(-50%) scale(1)} 80%{opacity:1} 100%{opacity:0}}
+
+.vhead{display:flex; gap:8px; align-items:center; margin-bottom:8px; flex-wrap:wrap}
+#vecsel{background:#21262d; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:4px 7px; font-size:13px}
+#vecaddr{font-family:ui-monospace,monospace; font-size:12px; color:var(--dimmer)}
+#vt{display:grid; grid-template-columns:auto repeat(4,1fr); gap:4px; font-size:11.5px}
+#vt .grouph{color:var(--dim); font-size:11px; display:flex; align-items:center; justify-content:center; text-align:center; border:1px dashed var(--border); border-radius:4px; padding:2px 6px; white-space:nowrap; line-height:1.35}
+.vcell{border:1px solid var(--border); border-radius:4px; padding:4px 5px; background:var(--panel2); font-family:ui-monospace,monospace}
+.vcell .off{color:var(--dimmer)}
+.vcell .ty{color:var(--text); font-weight:600}
+.vcell .hd{color:var(--dimmer); font-size:10.5px}
+.vcell.hot{border-color:#3d5a8c}
+.vcell.live{border-color:#2ea043; background:#0f2d1a; box-shadow:0 0 0 1px #2ea043 inset}
+.vcell.live .ty{color:var(--ok)}
+.vcell.live .hd{color:#4fd36e}
+.vcell.hit{animation:vhit 1s ease}
+@keyframes vhit{0%,100%{background:var(--panel2)} 15%{background:#8c2f45; box-shadow:0 0 10px #ff464688}}
+
+#s2hdr{font-family:ui-monospace,monospace; font-size:11.5px; color:var(--dim); margin-bottom:8px; line-height:1.6}
+#s2hdr b{color:var(--text); font-weight:400}
+#s2tbl{display:grid; grid-template-columns:104px 1fr 104px 1fr 150px; gap:4px; font-family:ui-monospace,monospace; font-size:11.5px}
+.s2c{border:1px solid var(--border); border-radius:4px; padding:3px 6px; background:var(--panel2); overflow:hidden}
+.s2c.h{color:var(--dimmer); font-size:10.5px; text-align:center}
+.s2c.ok{border-color:#2ea043; color:var(--ok)}
+.s2c.bad{border-color:#ff4646; color:#ff8fae; background:#2d1e1e}
+.s2c.dim{color:var(--dimmer)}
+.s2c.hit{animation:vhit 1s ease}
+.s2c .sub{color:var(--dimmer); font-size:10px}
+
+#descbox .code{font-family:ui-monospace,monospace; font-size:13.5px; color:#fff; background:#21262d; padding:6px 10px; border-radius:6px; margin-bottom:8px; border-left:3px solid var(--hl)}
+#descbox.hwstep .code{border-left-color:#ff7b9c; color:#ffb3c8}
+#descbox .loc{color:var(--dimmer); font-size:12px; margin-bottom:6px}
+#descbox .d{color:#adbac7; font-size:13.5px; margin-bottom:8px}
+#writes{font-family:ui-monospace,monospace; font-size:12px; color:var(--dim); background:#0d1117; border:1px solid var(--border); border-radius:6px; padding:6px 10px}
+#writes div{padding:1px 0}
+#writes b{color:var(--el1); font-weight:400}
+
+.reggrid{display:grid; grid-template-columns:repeat(2,1fr); gap:3px 10px; font-family:ui-monospace,monospace; font-size:12.5px}
+.rrow{display:flex; justify-content:space-between; gap:6px; border-radius:3px; padding:1px 4px}
+.rrow .n{color:var(--dim)}
+.rrow .v{color:var(--text); white-space:nowrap}
+.rrow .v.na{color:var(--dimmer)}
+.rrow.chg{background:#1f6feb33}
+.rrow.chg .v{color:var(--hl)}
+#topstate{display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-bottom:8px}
+.ts{background:var(--panel2); border:1px solid var(--border); border-radius:6px; padding:5px 8px; font-family:ui-monospace,monospace; font-size:12.5px}
+.ts .lbl{color:var(--dimmer); font-size:10.5px}
+.ts .val{font-size:14px; margin-top:1px}
+.ts.chg{border-color:var(--hl)} .ts.chg .val{color:var(--hl)}
+#daifl span{padding:0 2px; color:var(--dimmer)}
+#daifl span.m{color:var(--irq); font-weight:700}
+#xregs{display:grid; grid-template-columns:repeat(3,1fr); gap:2px 8px; font-family:ui-monospace,monospace; font-size:11.5px}
+#spgrid{margin-bottom:8px}
+
+#bfpanel .bfhead{display:flex; gap:8px; align-items:center; margin-bottom:8px; flex-wrap:wrap}
+#bfselect{background:#21262d; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:4px 7px; font-size:13px}
+.bfauto{font-size:12px; color:var(--dim); display:flex; align-items:center; gap:4px; cursor:pointer; user-select:none}
+#bfvalue{font-size:13.5px; color:#fff; margin-bottom:6px; font-family:ui-monospace,monospace}
+#bfvalue .bfc{color:var(--el1)}
+#bfchg{font-family:ui-monospace,monospace; font-size:12px; color:#ff8fae; margin-bottom:6px; line-height:1.5}
+#bfwrap{overflow-x:auto; padding-bottom:4px}
+.bfrow{display:flex; gap:2px; margin-bottom:3px}
+.bfgrid{display:grid; grid-template-columns:repeat(28, minmax(23px,1fr)); gap:2px; margin-bottom:3px}
+.bcell{border:1px solid var(--border); border-radius:3px; background:var(--panel2); text-align:center; padding:2px 1px; min-width:0; overflow:hidden; line-height:1.3}
+.bcell .bn{font-size:9px; color:var(--dimmer); font-family:ui-monospace,monospace}
+.bcell .bfn{font-size:10.5px; font-weight:600; color:var(--text)}
+.bcell.res .bfn{color:var(--dimmer); font-weight:400}
+.bcell .bv{font-size:10px; color:var(--dim); font-family:ui-monospace,monospace}
+.bcell.set{background:#0f2d1a; border-color:#2ea043}
+.bcell.set .bv{color:var(--el0)}
+.bcell.alt{opacity:.72}
+.bcell.flip{animation:bitflip 1.1s ease}
+@keyframes bitflip{0%,100%{} 12%{background:#5c1e2e; border-color:#ff7b9c; box-shadow:0 0 8px #ff464666}}
+.bflbl{font-size:10.5px; color:var(--dimmer); margin:5px 0 2px}
+#bfdecode{margin-top:8px; border-top:1px dashed var(--border); padding-top:6px; max-height:250px; overflow-y:auto}
+.bde{display:grid; grid-template-columns:88px 62px 1fr; column-gap:8px; row-gap:2px; font-size:12px; padding:3px 5px; font-family:ui-monospace,monospace; border-radius:3px; align-items:baseline}
+.bde .n{color:var(--el1); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.bde .b{color:var(--dimmer); white-space:nowrap}
+.bde .v{color:var(--text); white-space:nowrap}
+.bde .m{grid-column:1 / -1; color:var(--dim); font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; line-height:1.5}
+.bde.chg{background:#5c1e2e55}
+.bde.chg .v{color:#ff8fae}
+.rrow.bf{cursor:pointer}
+.rrow.bf:hover{background:#21262d}
+.rrow.bf .n{border-bottom:1px dotted var(--hl)}
+
+#console{margin:0 8px 8px; background:#0a0d12; border:1px solid var(--border); border-radius:8px; overflow-y:auto; padding:8px 12px; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:13px; line-height:1.6}
+.cl{white-space:pre; min-height:17px}
+.cl .tag{display:inline-block; min-width:8ch}
+.c-el0{color:var(--el0)} .c-el1{color:var(--el1)} .c-el2{color:var(--el2)} .c-el3{color:var(--el3)}
+.c-el2y{color:var(--el3)} .c-serr{color:var(--async)}
+.c-sync{color:var(--sync)} .c-async{color:var(--async)} .c-irq{color:var(--irq)} .c-ok{color:var(--ok); font-weight:600}
+.c-reg{color:#7d8a99} .c-ret{color:#7d8a99} .c-warn{color:#ffb929} .c-info{color:var(--el1)}
+.cl.banner{color:var(--sync); font-weight:700}
+.cl.step{color:#ff7bf5; font-weight:700}
+.cl.test{color:var(--el1); font-weight:700}
+.cl.kv .kk{display:inline-block; min-width:18ch; color:#fff; font-weight:700}
+.cl.kv{color:#c9d1d9}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Arm 通用定时器 · 单步可视化<small>§2 计数器/CVAL/TVAL/中断 · §2.6 虚拟化 · §4 外部定时器 · §2.7 事件流 · 数据取自 05 裸机示例源码与 QEMU 实跑</small></h1>
+  <button class="btn" id="breset">重置</button>
+  <button class="btn" id="bprev">上一步</button>
+  <button class="btn" id="bnext">下一步</button>
+  <button class="btn primary" id="bplay">自动运行</button>
+  <select id="speed">
+    <option value="900">慢速</option>
+    <option value="400" selected>中速</option>
+    <option value="140">快速</option>
+    <option value="45">极速</option>
+  </select>
+  <span id="prog">步骤 0/0</span>
+  <span class="help">快捷键：<kbd>Space</kbd> 运行/暂停 · <kbd>→</kbd> 单步 · <kbd>←</kbd> 回退 · <kbd>R</kbd> 重置 · 点击左侧任意指令行可跳转</span>
+</header>
+
+<div id="main">
+  <div id="left">
+    <div id="phases"></div>
+    <div class="panel" style="padding:6px">
+      <h3 style="padding:0 6px">执行轨迹（PC · 指令）</h3>
+      <div id="trace"></div>
+    </div>
+  </div>
+
+  <div id="mid">
+    <div class="panel">
+      <h3>异常级别（当前执行位置）</h3>
+      <div id="elcol">
+        <div class="elrow" data-el="3"><span class="nm">EL3</span><span class="ds">Secure Monitor（全程 EL3）</span><span class="sp" id="sp3">SP_EL3</span></div>
+        <div class="elrow" data-el="2"><span class="nm">EL2</span><span class="ds">本示例未使用</span><span class="sp" id="sp2">SP_EL2</span></div>
+        <div class="elrow" data-el="1"><span class="nm">EL1</span><span class="ds">本示例未使用</span><span class="sp" id="sp1">SP_EL1</span></div>
+        <div class="elrow" data-el="0"><span class="nm">EL0</span><span class="ds">本示例未使用</span><span class="sp" id="sp0">SP_EL0</span></div>
+      </div>
+      <div id="secstate">安全状态：<b id="secv">Secure</b> · 模式 <span class="mono" id="modev">EL3h</span> · 全程 EL3</div>
+    </div>
+
+    <div class="panel">
+      <h3>异常向量表（EL3：所有 FIQ 都进 +0x300）</h3>
+      <div class="vhead">
+        <select id="vecsel">
+          <option value="3">VBAR_EL3（EL3 表）</option>
+        </select>
+        <span id="vecaddr">—</span>
+      </div>
+      <div id="vt"></div>
+    </div>
+
+    <div class="panel" id="s2panel">
+      <h3>定时器比较与 GIC 中断（CVAL/TVAL → INTID → FIQ）</h3>
+      <div id="s2hdr">—</div>
+      <div id="s2tbl"></div>
+    </div>
+
+    <div class="panel" id="bfpanel">
+      <h3>位域视图（点击右侧带虚线的寄存器名可切换）</h3>
+      <div class="bfhead">
+        <select id="bfselect"></select>
+        <label class="bfauto"><input type="checkbox" id="bfauto" checked> 跟随寄存器变化</label>
+      </div>
+      <div id="bfvalue">—</div>
+      <div id="bfchg"></div>
+      <div id="bfwrap"></div>
+      <div id="bfdecode"></div>
+    </div>
+
+    <div class="panel" id="descpanel">
+      <h3>当前步骤</h3>
+      <div id="descbox">
+        <div class="loc" id="dloc"></div>
+        <div class="code" id="dcode"></div>
+        <div class="d" id="ddesc"></div>
+        <div id="writes"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="right">
+    <div class="panel">
+      <h3>核心状态</h3>
+      <div id="topstate">
+        <div class="ts" id="ts-pc"><div class="lbl">PC</div><div class="val" id="v-pc">—</div></div>
+        <div class="ts" id="ts-el"><div class="lbl">当前 EL</div><div class="val" id="v-el">—</div></div>
+        <div class="ts" id="ts-daif"><div class="lbl">PSTATE.DAIF</div><div class="val" id="daifl">—</div></div>
+      </div>
+      <div class="reggrid" id="spgrid">
+        <div class="rrow" id="r-sp"><span class="n">SP（当前）</span><span class="v">—</span></div>
+        <div class="rrow" id="r-spel1"><span class="n">SP_EL1（未使用）</span><span class="v">—</span></div>
+        <div class="rrow" id="r-spel2"><span class="n">SP_EL2（未使用）</span><span class="v">—</span></div>
+        <div class="rrow" id="r-spel3"><span class="n">SP_EL3</span><span class="v">—</span></div>
+      </div>
+      <h3 style="margin-top:6px">通用寄存器 X0–X30</h3>
+      <div id="xregs"></div>
+    </div>
+
+    <div class="panel" id="sysregs"></div>
+  </div>
+</div>
+
+<div id="console"></div>
+
+<script>
+"use strict";
+
+const A = { start:0x40000000, vt:0x40000800 };
+
+const PHASES = [
+  {name:"复位与引导", hint:"EL3 + CNTFRQ + GIC（INTID 27/29/30/42）"},
+  {name:"系统计数器（§2.1）", hint:"CNTPCT / CNTVCT 递增与频率"},
+  {name:"CVAL vs TVAL（§2.4）", hint:"写 TVAL 内部填 CVAL"},
+  {name:"物理定时器中断（§2.5）", hint:"CNTPS(CVAL,29) + CNTP(TVAL,30)"},
+  {name:"定时器虚拟化（§2.6）", hint:"CNTVOFF_EL2 + CNTV(27)"},
+  {name:"外部定时器（§4）", hint:"SBSA GWDT：MMIO + SPI(42)"},
+  {name:"事件流（§2.7）", hint:"CNTKCTL_EL1 + WFE 唤醒"},
+  {name:"结束", hint:"全部验证完成"}
+];
+
+const L = {
+  blank:()=>({k:"blank"}),
+  banner:t=>({k:"banner", t}),
+  kv:(k,v)=>({k:"kv", key:k, val:v}),
+  step:(n,tt,t)=>({k:"step", t:"[STEP "+n+"/"+tt+"] "+t}),
+  test:t=>({k:"test", t:"---------- "+t+" ----------"}),
+  ln:(tag,t)=>({k:"ln", tag, t})
+};
+
+const STEPS = [];
+function S(o){
+  if(o.pc===undefined) o.pc = A.start + STEPS.length*4;
+  if(!o.w) o.w = {};
+  /* 有 bl（或进入 fiq_handler）的步骤会写 X30(LR)=返回地址 */
+  if(o.w.x30===undefined && (/\bbl\b/.test(o.code) || o.code.indexOf("fiq_handler")>=0))
+    o.w.x30 = o.pc + 4;
+  STEPS.push(Object.assign({w:{}, logs:[], hw:false}, o));
+}
+
+
+S({ph:0, hw:true, code:"— RESET —", loc:"QEMU 复位", desc:"QEMU virt（secure=on, virtualization=on, gic-version=2, -cpu cortex-a53, -device sbsa-gwdt）上电：复位进入 EL3（Secure 世界）。之后全程在 EL3 跑，依次验证系统计数器、CVAL/TVAL、物理/虚拟定时器中断、外部 MMIO 定时器与事件流。", w:{el:3, mode:"EL3h", daif:15, secure:true, scr_el3:0, vbar_el3:null, cntfrq:null, cntpct:null, cntvct:null, cntvoff:0, cntps_ctl:0, cntps_cval:null, cntps_tval:null, cntp_ctl:0, cntp_cval:null, cntp_tval:null, cntv_ctl:0, cntv_cval:null, cntv_tval:null, cntkctl:0, gicc_ctlr:0, gicc_pmr:0, gic_en27:0, gic_en29:0, gic_en30:0, gic_en42:0, gwdt_wcs:0, gwdt_wor:0, gwdt_iidr:null, wd_hits:0, evt_wakes:0, wfe_mode:0, wfe_delta:0, irq_count:0, active:null, done:0}});
+S({ph:0, code:"ldr x19, =vector_table; msr vbar_el3, x19", loc:"boot.S:17-18 _start", desc:"装 EL3 向量表：VBAR_EL3 = 0x40000800。本例所有 FIQ（Group0）都在 EL3 处理，命中当前 EL + SP_ELx 的 FIQ 槽 +0x300。", w:{x19:0x40000800, vbar_el3:0x40000800}});
+S({ph:0, code:"ldr x2, =_stack_top; mov sp, x2", loc:"boot.S:21-22", desc:"设置 EL3 栈：SP_EL3 = _stack_top = 0x40012b00（链接脚本在镜像末尾 + 0x10000 的 64KB 栈顶）。EL3 恒用 SP_EL3，所以这里的 sp 就是 SP_EL3。", w:{x2:0x40012b00, sp:0x40012b00, spEl3:0x40012b00}});
+S({ph:0, code:"ldr x2, =62500000; msr cntfrq_el0, x2", loc:"boot.S:24-27（§2.1）", desc:"CNTFRQ_EL0 不是硬件自动填的：固件在最高 EL（这里 EL3）写入系统计数频率。QEMU virt 默认 62.5MHz。", w:{x2:62500000, cntfrq:62500000}});
+S({ph:0, code:"mov x2, #((1<<11)|(1<<10)|(1<<3)|(1<<2)|(1<<1)); msr scr_el3, x2", loc:"boot.S:29-36", desc:"SCR_EL3 = 0xC0E：ST(bit11)=1（S.EL1 可访问 CNTPS）、RW(bit10)=1（EL1 为 AArch64）、EA/FIQ/IRQ(bit3/2/1)=1（SError/FIQ/IRQ 路由到 EL3）。定时器 FIQ 能进 EL3 就靠这里的 FIQ=1。", w:{x2:0xC0E, scr_el3:0xC0E}});
+S({ph:0, code:"bl main", loc:"boot.S:38", desc:"跳 C 入口 main。后续横幅、STEP 标题与寄存器打印都在 main 里。", logs:[
+  L.blank(), L.banner("========== Arm 通用定时器验证 启动 =========="), L.blank(),
+  L.kv("CPU:", "cortex-a53"),
+  L.kv("Machine:", "virt (secure=on, virtualization=on, gic-version=2)"),
+  L.kv("Timers:", "CNTPS(CVAL) + CNTP(TVAL) + CNTV(虚拟) + GWDT(外部)")
+]});
+S({ph:0, code:"bl log_step(1, 7)", loc:"main.c step1_boot", desc:"进入 STEP 1：引导阶段——设频率、读 ID 寄存器判断定时器是否存在、初始化 GIC。", logs:[L.blank(), L.step(1,7,"引导（EL3 设频率 + ID 检测 + GIC 初始化）")]});
+S({ph:0, code:"mrs x0, cntfrq_el0", loc:"main.c step1_boot", desc:"读回 CNTFRQ_EL0 并打印，确认 boot.S 写入的 62.5MHz。", w:{x0:62500000}, logs:[L.ln("[REG]","CNTFRQ_EL0 = 0x0000000003b9aca0")]});
+S({ph:0, code:"mrs x0, id_aa64pfr0_el1", loc:"main.c step1_boot", desc:"读 ID_AA64PFR0_EL1 判断实现了哪些异常级别：EL0~EL3 各占 4 bit，非 0 表示已实现（2=AArch64）。EL3 存在才有 CNTPS，EL2 存在才能写 CNTVOFF_EL2。", w:{x0:0x2222, pfr0:0x2222}, logs:[
+  L.ln("[REG]","ID_AA64PFR0_EL1 = 0x0000000000002222"),
+  L.ln("[INFO]","EL3=2 EL2=2 EL1=2 EL0=2（字段非0即已实现：EL3!=0 -> CNTPS；EL2!=0 -> CNTVOFF_EL2 可写）")
+]});
+S({ph:0, code:"gic_init()", loc:"main.c gic_init", desc:"初始化 GICv2：GICC_CTLR 置 EnableGrp0 + FIQEn(bit3)=1；使能 PPI 27/29/30 与 SPI 42（GWDT 用第二组 ISENABLER）；GICC_PMR=0xFF 放行所有优先级。", w:{gicc_ctlr:0x9, gicc_pmr:0xff, gic_en27:1, gic_en29:1, gic_en30:1, gic_en42:1}, logs:[L.ln("[INFO]","GIC 已配置（INTID 27/29/30/42 -> Group0/FIQ，路由到 EL3）")]});
+
+S({ph:1, code:"bl log_step(2, 7)", loc:"main.c step2_system_counter", desc:"STEP 2：系统计数器与频率。", logs:[L.blank(), L.step(2,7,"系统计数器与频率（CNTPCT / CNTVCT）")]});
+S({ph:1, code:"mrs x0, cntpct_el0", loc:"main.c read_cntpct", desc:"第一次读物理计数器（读前插 ISB 约束推测性读）。", w:{cntpct:0x3442b, x0:0x3442b}});
+S({ph:1, code:"mrs x1, cntpct_el0", loc:"main.c read_cntpct", desc:"第二次读物理计数器：与第一次差 0x197=407 tick。频率是计数到时间的换算系数：1 tick = 1/62.5MHz = 16ns，所以 407 tick ≈ 6.5µs（两次读之间流逝的时间）。", w:{cntpct:0x345c2, x1:0x345c2}});
+S({ph:1, code:"mrs x2, cntvct_el0", loc:"main.c read_cntvct", desc:"读虚拟计数器。此时 CNTVOFF_EL2=0，同一时刻虚拟计数与物理计数相等；它比刚读的 CNTPCT（0x3442b）大 0x183=387 tick ≈ 6.2µs，只是因为它读得更晚。", w:{cntvct:0x345ae, x2:0x345ae}});
+S({ph:1, code:"bl log_reg/ log_line", loc:"main.c step2", desc:"打印计数与差值。虚拟计数比物理计数略大，是两条读指令先后执行、计数仍在走；两者无偏移。", logs:[
+  L.ln("[REG]","CNTPCT_EL0 = 0x000000000003442b"),
+  L.ln("[REG]","CNTVCT_EL0 = 0x00000000000345ae"),
+  L.ln("[REG]","差值(p1-p0) = 0x0000000000000197"),
+  L.ln("[INFO]","两次 CNTPCT 读数为非零差值（计数器在递增）"),
+  L.ln("[INFO]","CNTVOFF_EL2=0 时 CNTVCT ≈ CNTPCT（虚拟计数=物理计数）")
+]});
+
+S({ph:2, code:"bl log_step(3, 7)", loc:"main.c step3_cval_tval", desc:"STEP 3：CVAL vs TVAL——同一个定时器的两种配置方式。", logs:[L.blank(), L.step(3,7,"CVAL vs TVAL（TVAL 写值内部填 CVAL）")]});
+S({ph:2, code:"msr cntp_tval_el0, #100000", loc:"main.c step3", desc:"向 CNTP_TVAL_EL0 写 100000：表示“再过 100000 tick 触发”。硬件内部会读取当前计数并填充 CVAL。", w:{cntp_tval:100000, x0:100000}, logs:[L.ln("[INFO]","写 CNTP_TVAL_EL0 = 100000")]});
+S({ph:2, code:"mrs x0, cntp_cval_el0", loc:"main.c step3", desc:"读回 CNTP_CVAL_EL0：硬件把它填成“写 TVAL 时的计数 + 100000”，比写前计数略大一点点（指令执行期间时间仍在流逝）。", w:{cntp_cval:0x5854d, x0:0x5854d}, logs:[L.ln("[REG]","CNTP_CVAL_EL0 = 0x000000000005854d")]});
+S({ph:2, code:"mrs x1, cntp_tval_el0", loc:"main.c step3", desc:"读回 TVAL：它报告 CVAL − 当前计数，随计数递增而递减，所以读回值小于 100000。触发后它继续减到负数，是有符号的。", w:{cntp_tval:0x18487, x1:0x18487}, logs:[
+  L.ln("[REG]","CNTP_TVAL_EL0 = 0x0000000000018487"),
+  L.ln("[REG]","CVAL-写前计数 = 0x000000000001883f"),
+  L.ln("[INFO]","CVAL≈计数+100000；读回 TVAL 递减（有符号，触发后转负）")
+]});
+S({ph:2, code:"msr cntp_ctl_el0, xzr", loc:"main.c step3", desc:"先关掉 CNTP，避免在 STEP 4 之前误触发。", w:{cntp_ctl:0}});
+
+
+S({ph:3, code:"bl log_step(4, 7)", loc:"main.c step4_physical_timers", desc:"STEP 4：两个物理定时器中断——CNTPS 用 CVAL，CNTP 用 TVAL。", logs:[L.blank(), L.step(4,7,"物理定时器中断（CNTPS 用 CVAL + CNTP 用 TVAL）")]});
+S({ph:3, code:"msr cntps_cval_el1, cntpct+20000; msr cntps_ctl_el1, #1", loc:"main.c step4", desc:"安全物理定时器 CNTPS：CVAL 设绝对触发时间（当前物理计数 + 20000），CTL.ENABLE=1。到期向 GIC 断言 INTID 29。", w:{cntps_cval:0x393e2, cntps_ctl:1, x0:0x393e2}, logs:[L.ln("[INFO]","安全物理定时器 CNTPS 已使能（CVAL，INTID 29）")]});
+S({ph:3, code:"msr cntp_tval_el0, #40000; msr cntp_ctl_el0, #1", loc:"main.c step4", desc:"非安全 EL1 物理定时器 CNTP：TVAL 设相对 40000 tick，CTL.ENABLE=1。到期断言 INTID 30。", w:{cntp_tval:40000, cntp_ctl:1, x1:40000}, logs:[L.ln("[INFO]","非安全物理定时器 CNTP 已使能（TVAL，INTID 30）")]});
+S({ph:3, code:"msr daifclr, #7", loc:"main.c step4", desc:"解除 FIQ/IRQ/SError 屏蔽，允许 FIQ 送达 EL3。", w:{daif:0}});
+S({ph:3, hw:true, code:"【硬件】CNTPS 到期 → GIC 断言 FIQ 29", loc:"generic timer + GIC", desc:"CNTPS 的 CVAL <= 物理计数，定时器把 INTID 29 拉高。它是 Group 0 电平中断，GIC 通过 GICC_CTLR.FIQEn=1 以 FIQ 送给 EL3。硬件查 VBAR_EL3 +0x300（当前 EL + SP_ELx 的 FIQ 槽）。", w:{active:29, cntps_ctl:5, irq_count:1}, ev:{kind:"fiq", vec:0x300, irq:29, cause:"CNTPS 到期（INTID 29）"}});
+S({ph:3, code:"b fiq_handler → fiq_handler_c()（INTID 29）", loc:"vector_table.S / main.c fiq_handler_c", desc:"FIQ 处理器读 GICC_IAR 得到 INTID=29，打印后把 CNTPS 的 CTL 清 0（清 ENABLE，清掉电平中断），最后写 GICC_EOIR 结束中断。", w:{cntps_ctl:0, active:null}, logs:[L.ln("[FIQ]","Received INTID 29 (Secure Physical Timer)")]});
+S({ph:3, hw:true, code:"【硬件】CNTP 到期 → GIC 断言 FIQ 30", loc:"generic timer + GIC", desc:"CNTP 的 CVAL（= 写 TVAL 时计数 + 40000）到达，断言 INTID 30，同样以 FIQ 送入 EL3。", w:{active:30, cntp_ctl:5, irq_count:2}, ev:{kind:"fiq", vec:0x300, irq:30, cause:"CNTP 到期（INTID 30）"}});
+S({ph:3, code:"b fiq_handler → fiq_handler_c()（INTID 30）", loc:"vector_table.S / main.c fiq_handler_c", desc:"处理器读 IAR=30，打印并禁用 CNTP，写 EOIR。", w:{cntp_ctl:0, active:null}, logs:[L.ln("[FIQ]","Received INTID 30 (Non-secure EL1 Physical Timer)")]});
+S({ph:3, code:"bl log_line(\"[OK]\", ...)", loc:"main.c step4", desc:"两个物理定时器中断都已完成。", logs:[L.ln("[OK]","两个物理定时器中断均验证完成（INTID 29 + 30）")]});
+
+S({ph:4, code:"bl log_step(5, 7)", loc:"main.c step5_virtualization", desc:"STEP 5：定时器虚拟化——CNTVOFF_EL2 偏移 + CNTV 虚拟定时器。", logs:[L.blank(), L.step(5,7,"定时器虚拟化（CNTVOFF_EL2 + 虚拟定时器 CNTV）")]});
+S({ph:4, code:"mrs x0, cntpct_el0; mrs x1, cntvct_el0", loc:"main.c step5", desc:"设偏移前先读一次物理/虚拟计数：此时 CNTVOFF_EL2=0，二者相等（差值只是两次读之间走过的 tick）。", w:{cntpct:0x60f95, cntvct:0x61113, x0:0x60f95, x1:0x61113}, logs:[
+  L.ln("[REG]","设置前 CNTPCT = 0x0000000000060f95"),
+  L.ln("[REG]","设置前 CNTVCT = 0x0000000000061113"),
+  L.ln("[REG]","设置前差值 = 0xfffffffffffffe82")
+]});
+S({ph:4, code:"msr cntvoff_el2, #0x10000; isb", loc:"main.c write_cntvoff", desc:"写 CNTVOFF_EL2=0x10000（约 1.05ms）：虚拟计数从此 = 物理计数 − 偏移。ISB 保证后续虚拟计数读取按新偏移解释。", w:{cntvoff:0x10000}, logs:[L.ln("[REG]","CNTVOFF_EL2 = 0x0000000000010000")]});
+S({ph:4, code:"mrs x2, cntpct_el0; mrs x3, cntvct_el0", loc:"main.c step5", desc:"再读物理/虚拟计数：差值 ≈ 0x10000。它比 0x10000 略小，是因为先读物理、后读虚拟，虚拟读数里又多走了几百 tick。", w:{cntpct:0x65d07, cntvct:0x55e6a, x2:0x65d07, x3:0x55e6a}, logs:[
+  L.ln("[REG]","设置后 CNTPCT = 0x0000000000065d07"),
+  L.ln("[REG]","设置后 CNTVCT = 0x0000000000055e6a"),
+  L.ln("[REG]","设置后差值 = 0x000000000000fe9d"),
+  L.ln("[INFO]","虚拟计数 = 物理计数 - CNTVOFF_EL2（差值回到 offset）")
+]});
+S({ph:4, code:"msr cntv_cval_el0, cntvct+20000; msr cntv_ctl_el0, #1", loc:"main.c step5", desc:"用虚拟计数驱动 EL1 虚拟定时器 CNTV：CVAL = CNTVCT + 20000，ENABLE=1。它与物理定时器完全对称，只是比较虚拟计数。", w:{cntv_cval:0x5ac8a, cntv_ctl:1, x4:0x5ac8a}, logs:[L.ln("[INFO]","虚拟定时器 CNTV 已使能（CVAL=CNTVCT+20000，INTID 27）")]});
+S({ph:4, hw:true, code:"【硬件】CNTV 到期 → GIC 断言 FIQ 27", loc:"generic timer + GIC", desc:"CNTV 的 CVAL <= 虚拟计数，断言 INTID 27（EL1 虚拟定时器 PPI），以 FIQ 送入 EL3。", w:{active:27, cntv_ctl:5, irq_count:3}, ev:{kind:"fiq", vec:0x300, irq:27, cause:"CNTV 到期（INTID 27）"}});
+S({ph:4, code:"b fiq_handler → fiq_handler_c()（INTID 27）", loc:"vector_table.S / main.c fiq_handler_c", desc:"读 IAR=27，打印并禁用 CNTV，写 EOIR。", w:{cntv_ctl:0, active:null}, logs:[L.ln("[FIQ]","Received INTID 27 (EL1 Virtual Timer)")]});
+S({ph:4, code:"bl log_line(\"[OK]\", ...)", loc:"main.c step5", desc:"虚拟定时器中断验证完成。", logs:[L.ln("[OK]","虚拟定时器中断验证完成（INTID 27）")]});
+
+S({ph:5, code:"bl log_step(6, 7)", loc:"main.c step6_external_timer", desc:"STEP 6：外部定时器——SBSA GWDT（外部 MMIO 看门狗/定时器），通过控制帧编程、以 SPI 中断投递。", logs:[L.blank(), L.step(6,7,"外部定时器（SBSA GWDT：MMIO + SPI）")]});
+S({ph:5, code:"ldr w0, [0x0f001fcc]", loc:"main.c gwdt_ctl_read(GWDT_W_IIDR)", desc:"读 GWDT 控制帧的接口 ID 寄存器：0x1043b 是 SBSA GWDT 的标识，说明这个外部 MMIO 定时器存在。", w:{gwdt_iidr:0x1043b, x0:0x1043b}, logs:[L.ln("[REG]","GWDT_W_IIDR = 0x000000000001043b")]});
+S({ph:5, code:"str 20000000, [0x0f001008]; str 0, [0x0f00100c]", loc:"main.c step6（WOR/WORU）", desc:"写 WOR=20,000,000（默认 1GHz 下约 20ms 超时），WORU=0。GWDT 用控制帧的 WOR 决定超时时间。", w:{gwdt_wor:20000000, x1:20000000}});
+S({ph:5, code:"str 1, [0x0f001000]", loc:"main.c step6（WCS=1）", desc:"写 WCS.EN=1 启动 GWDT。到期后先置 WS0 并把中断线拉高（SPI 10 → INTID 42）。", w:{gwdt_wcs:1}, logs:[L.ln("[INFO]","GWDT 已使能（control 0x0f001000 / refresh 0x0f000000，SPI 10 -> INTID 42）")]});
+S({ph:5, hw:true, code:"【硬件】GWDT 到期 → SPI 10 → INTID 42", loc:"GWDT（外部 MMIO）", desc:"外部定时器到期，GIC 以共享外设中断 SPI 10（INTID 42）送入 EL3。注意它不在 PPI 范围，GIC 使能用的是 GICD_ISENABLER1。", w:{active:42, irq_count:4}, ev:{kind:"fiq", vec:0x300, irq:42, cause:"GWDT 到期（INTID 42，SPI）"}});
+S({ph:5, code:"b fiq_handler → fiq_handler_c()（INTID 42）", loc:"vector_table.S / main.c fiq_handler_c", desc:"读 IAR=42，写 WCS=0 清 ENABLE、撤销 WS0 电平中断，写 EOIR。", w:{gwdt_wcs:0, active:null}, logs:[L.ln("[FIQ]","Received INTID 42 (SBSA GWDT External Timer)")]});
+S({ph:5, code:"bl log_line(\"[OK]\", ...)", loc:"main.c step6", desc:"外部定时器中断验证完成。", logs:[L.ln("[OK]","外部定时器中断验证完成（INTID 42）")]});
+
+S({ph:6, code:"bl log_step(7, 7)", loc:"main.c step7_event_stream", desc:"STEP 7：事件流——先关事件流、用 CNTPS 看门狗兜底，再开事件流看 WFE 被谁唤醒。", logs:[L.blank(), L.step(7,7,"事件流（CNTKCTL_EL1.EVNTEN + WFE 唤醒）")]});
+S({ph:6, code:"mrs x0, cntkctl_el1; msr cntkctl_el1, xzr", loc:"main.c step7", desc:"保存原 CNTKCTL_EL1 并关闭事件流（EVNTEN=0）。", w:{cntkctl:0, wd_hits:0}});
+S({ph:6, hw:true, code:"wfe（事件流关闭，靠 CNTPS 看门狗唤醒）", loc:"main.c wfe_with_watchdog", desc:"WFE 没有事件可等，只能睡到 CNTPS 看门狗（约 2,000,000 tick）到期，FIQ 29 把它叫醒。", w:{active:29, cntps_ctl:1, wd_hits:1, irq_count:5, wfe_mode:2, wfe_delta:2013226}, ev:{kind:"fiq", vec:0x300, irq:29, cause:"WFE 看门狗（CNTPS）"}});
+S({ph:6, code:"b fiq_handler → fiq_handler_c()（INTID 29 看门狗）", loc:"main.c fiq_handler_c", desc:"看门狗 FIQ：禁用 CNTPS、计一次看门狗命中。", w:{cntps_ctl:0, active:null}, logs:[L.ln("[FIQ]","Received INTID 29 (Secure Physical Timer)")]});
+S({ph:6, code:"bl log_line(\"[EVT]\", ...)", loc:"main.c step7", desc:"事件流关闭时，WFE 只能靠看门狗唤醒——间隔约 2,013,226 tick。", logs:[L.ln("[EVT]","事件流关闭：WFE 靠看门狗唤醒，间隔 = 2013226 tick，INTID29 次数 = 1")]});
+S({ph:6, code:"msr cntkctl_el1, #(1<<2)|(10<<4)", loc:"main.c event_stream_set", desc:"打开事件流：EVNTEN(bit2)=1，EVNTI(bit7:4)=10，EVNTDIR(bit3)=0。计数 bit10 变化时产生事件，理论间隔 2^10=1024 tick。", w:{cntkctl:0xa4, x0:0xa4}, logs:[
+  L.ln("[REG]","CNTKCTL_EL1 = 0x00000000000000a4"),
+  L.ln("[INFO]","EVNTEN=1，EVNTI=10：计数 bit10 变化时产生事件")
+]});
+S({ph:6, hw:true, code:"wfe（事件流开启）→ 事件流唤醒 #1", loc:"CNTKCTL 事件流 + WFE", desc:"WFE 被事件流自行唤醒，远早于 2,000,000 tick 看门狗，且没有 INTID 29。QEMU TCG 用虚拟时钟近似调度，实测间隔与理论 1024 有偏差。", w:{wfe_mode:1, wfe_delta:2885, evt_wakes:1, x1:2885}, logs:[L.ln("[EVT]","事件流开启：WFE 唤醒 #1，间隔 = 2885 tick（事件流）")]});
+S({ph:6, hw:true, code:"wfe → 事件流唤醒 #2", loc:"CNTKCTL 事件流 + WFE", desc:"第 2 次 WFE 同样被事件流唤醒。", w:{wfe_mode:1, wfe_delta:337, evt_wakes:2, x1:337}, logs:[L.ln("[EVT]","事件流开启：WFE 唤醒 #2，间隔 = 337 tick（事件流）")]});
+S({ph:6, hw:true, code:"wfe → 事件流唤醒 #3", loc:"CNTKCTL 事件流 + WFE", desc:"第 3 次 WFE 同样被事件流唤醒。", w:{wfe_mode:1, wfe_delta:714, evt_wakes:3, x1:714}, logs:[L.ln("[EVT]","事件流开启：WFE 唤醒 #3，间隔 = 714 tick（事件流）")]});
+S({ph:6, hw:true, code:"wfe → 事件流唤醒 #4", loc:"CNTKCTL 事件流 + WFE", desc:"第 4 次 WFE 同样被事件流唤醒；4 次都没有看门狗 FIQ 参与。", w:{wfe_mode:1, wfe_delta:304, evt_wakes:4, x1:304}, logs:[L.ln("[EVT]","事件流开启：WFE 唤醒 #4，间隔 = 304 tick（事件流）")]});
+S({ph:6, code:"msr cntkctl_el1, x0（恢复）", loc:"main.c step7", desc:"恢复原 CNTKCTL_EL1（关闭事件流）。", w:{cntkctl:0}, logs:[L.ln("[OK]","事件流自行唤醒 4/4 次，均早于 2000000 tick 看门狗")]});
+
+S({ph:7, code:"bl log_banner(\"全部验证完成\")", loc:"main.c main", desc:"收尾。所有验证都已完成。", w:{done:1}, logs:[L.blank(), L.banner("========== 全部验证完成 (计数器 + CVAL/TVAL + 物理/虚拟定时器 + 外部定时器 + 事件流) =========="), L.blank()]});
+S({ph:7, hw:true, code:"wfe; b（无限循环）", loc:"main.c main", desc:"真实程序在 WFE 循环里挂起（QEMU 中按 Ctrl-C 退出）。可视化到此为止。"});
+
+const SYSGROUPS = [
+  {t:"EL3 / 控制", regs:[["scr_el3","SCR_EL3"],["vbar_el3","VBAR_EL3"]]},
+  {t:"系统计数器", regs:[["cntfrq","CNTFRQ_EL0"],["cntpct","CNTPCT_EL0（物理）"],["cntvct","CNTVCT_EL0（虚拟）"],["cntvoff","CNTVOFF_EL2"]]},
+  {t:"定时器控制 / 比较", regs:[["cntps_ctl","CNTPS_CTL_EL1"],["cntps_cval","CNTPS_CVAL_EL1"],["cntp_ctl","CNTP_CTL_EL0"],["cntp_cval","CNTP_CVAL_EL0"],["cntv_ctl","CNTV_CTL_EL0"],["cntv_cval","CNTV_CVAL_EL0"],["cntkctl","CNTKCTL_EL1"]]},
+  {t:"GIC / 外部定时器", regs:[["gicc_ctlr","GICC_CTLR"],["gicc_pmr","GICC_PMR"],["gwdt_wcs","GWDT_WCS"],["gwdt_wor","GWDT_WOR"],["gwdt_iidr","GWDT_W_IIDR"]]},
+  {t:"计数 / 标志", regs:[["irq_count","[已处理中断数]"],["evt_wakes","[事件唤醒次数]"],["wd_hits","[看门狗命中]"]]}
+];
+const NAMEMAP = {pc:"PC", el:"EL", mode:"PSTATE.M", daif:"PSTATE.DAIF", secure:"安全状态"};
+for(const g of SYSGROUPS) for(const r of g.regs) NAMEMAP[r[0]] = r[1];
+for(let i=0;i<=30;i++) NAMEMAP["x"+i] = "X"+i;
+Object.assign(NAMEMAP,{
+  cntps_tval:"CNTPS_TVAL",cntp_tval:"CNTP_TVAL",cntv_tval:"CNTV_TVAL",
+  gic_en27:"GIC 使能 INTID27",gic_en29:"GIC 使能 INTID29",gic_en30:"GIC 使能 INTID30",gic_en42:"GIC 使能 INTID42",
+  wfe_mode:"[WFE 唤醒源]",wfe_delta:"[WFE 间隔]",active:"[当前中断]",done:"[完成]"
+});
+const DEC_KEYS = new Set(["el","daif","irq_count","evt_wakes","wd_hits","wfe_mode","wfe_delta","active","done",
+  "gic_en27","gic_en29","gic_en30","gic_en42"]);
+
+
+function F(h,l,n,o){ return Object.assign({h:h,l:l,n:n},o||{}); }
+function fldv(v,h,l){
+  if(v===null||v===undefined) return null;
+  return Math.floor(v/Math.pow(2,l))%Math.pow(2,h-l+1);
+}
+function fvstr(fv,w){
+  if(fv===null) return "·";
+  return w<=4 ? fv.toString(2).padStart(w,"0") : "0x"+fv.toString(16);
+}
+function bitrange(f){ return f.h===f.l ? String(f.h) : f.h+":"+f.l; }
+
+const CTL_ROW = [
+  F(31,3,"RES0",{res:1}),
+  F(2,2,"ISTATUS",{d:v=>v?"1：CVAL <= Count，正在触发":"0：未触发"}),
+  F(1,1,"IMASK",{d:v=>v?"1：屏蔽中断（不向 GIC 断言）":"0：允许中断"}),
+  F(0,0,"ENABLE",{d:v=>v?"1：定时器使能":"0：定时器关闭"})
+];
+const CNTKCTL_ROW = [
+  F(31,18,"RES0",{res:1}),
+  F(17,17,"EVNTIS",{d:"事件流位选择扩展"}),
+  F(16,12,"RES0",{res:1}),
+  F(11,11,"EL1PTEN",{d:"EL0 访问物理定时器"}),
+  F(10,10,"EL1PCTEN",{d:"EL0 访问物理计数器"}),
+  F(9,9,"EL0PTEN",{d:"EL0 物理定时器访问"}),
+  F(8,8,"EL0VTEN",{d:"EL0 虚拟定时器访问"}),
+  F(7,4,"EVNTI",{d:v=>"计数 bit"+v+" 变化时产生事件（理论间隔 2^"+v+" tick）"}),
+  F(3,3,"EVNTDIR",{d:v=>v?"1：该位 1→0 时出事件":"0：该位 0→1 时出事件"}),
+  F(2,2,"EVNTEN",{d:v=>v?"1：事件流使能（WFE 可被事件唤醒）":"0：事件流关闭"}),
+  F(1,0,"RES0",{res:1})
+];
+const SCR_ROW = [
+  F(31,12,"RES0",{res:1}),
+  F(11,11,"ST",{d:"S.EL1 可访问 CNTPS"}),
+  F(10,10,"RW",{d:v=>v?"1：下一级 EL1 为 AArch64":"0：AArch32"}),
+  F(9,4,"RES0",{res:1}),
+  F(3,3,"EA",{d:"SError 路由到 EL3"}),
+  F(2,2,"FIQ",{d:v=>v?"1：FIQ 路由到 EL3 ← 定时器中断靠它":"0：按路由规则"}),
+  F(1,1,"IRQ",{d:v=>v?"1：IRQ 路由到 EL3":"0：按路由规则"}),
+  F(0,0,"NS",{d:"0：Secure（本示例全程 Secure）"})
+];
+const GICC_ROW = [
+  F(31,4,"RES0",{res:1}),
+  F(3,3,"FIQEn",{d:v=>v?"1：Group 0 以 FIQ 发信号 ← 关键":"0：Group 0 当 IRQ 发"}),
+  F(2,2,"RES0",{res:1}),
+  F(1,1,"EnableGrp1",{d:"Group 1 使能"}),
+  F(0,0,"EnableGrp0",{d:v=>v?"1：Group 0 使能":"0：关闭"})
+];
+const GWDT_ROW = [
+  F(31,3,"RES0",{res:1}),
+  F(2,2,"WS1",{d:"第二轮超时（触发看门狗动作）"}),
+  F(1,1,"WS0",{d:"第一轮超时（断言 SPI 中断）"}),
+  F(0,0,"EN",{d:v=>v?"1：GWDT 运行":"0：关闭"})
+];
+const BF = {};
+BF.cntps_ctl = {name:"CNTPS_CTL_EL1", row:CTL_ROW, note:"安全物理定时器控制：ENABLE / IMASK / ISTATUS。"};
+BF.cntp_ctl  = {name:"CNTP_CTL_EL0", row:CTL_ROW, note:"非安全 EL1 物理定时器控制。"};
+BF.cntv_ctl  = {name:"CNTV_CTL_EL0", row:CTL_ROW, note:"EL1 虚拟定时器控制（比较 CNTVCT）。"};
+BF.cntkctl   = {name:"CNTKCTL_EL1", row:CNTKCTL_ROW, note:"事件流：EVNTEN 使能，EVNTI 选计数位，EVNTDIR 选翻转方向。"};
+BF.scr_el3   = {name:"SCR_EL3", row:SCR_ROW, note:"FIQ=1 把 Group0 中断路由到 EL3；ST=1 允许 S.EL1 访问 CNTPS。"};
+BF.gicc_ctlr = {name:"GICC_CTLR", row:GICC_ROW, note:"FIQEn=1 让 Group0 中断以 FIQ 发信号。"};
+BF.gwdt_wcs  = {name:"GWDT_WCS", row:GWDT_ROW, note:"外部 GWDT 控制/状态：EN 使能，WS0/WS1 两级超时。"};
+const BFPRIORITY = ["cntkctl","cntps_ctl","cntp_ctl","cntv_ctl","scr_el3","gicc_ctlr","gwdt_wcs"];
+
+let bfCur = "cntps_ctl", bfPre = null, bfChg = [];
+
+function cellCore(f, val, old, alt){
+  const w = f.h-f.l+1;
+  const fv = fldv(val, f.h, f.l);
+  const ov = (old===null||old===undefined) ? 0 : fldv(old, f.h, f.l);
+  const set = fv!==null && fv!==0;
+  const flip = fv!==null && fv!==ov;
+  const cls = "bcell"+(f.res?" res":"")+(set?" set":"")+(alt?" alt":"")+(flip?" flip":"");
+  return {cls:cls, fv:fv, w:w, set:set, flip:flip};
+}
+function fcell(f, val, old, alt){
+  const c = cellCore(f, val, old, alt);
+  const mw = Math.max(28, f.n.length*7+9);
+  return '<div class="'+c.cls+'" style="flex-grow:'+c.w+";min-width:"+mw+'px"><div class="bn">'+bitrange(f)+'</div><div class="bfn">'+f.n+'</div><div class="bv">'+fvstr(c.fv,c.w)+"</div></div>";
+}
+function gcell(f, val, old, alt){
+  const c = cellCore(f, val, old, alt);
+  return '<div class="'+c.cls+'" style="grid-column:span '+c.w+'"><div class="bn">'+bitrange(f)+'</div><div class="bfn">'+f.n+'</div><div class="bv">'+fvstr(c.fv,c.w)+"</div></div>";
+}
+function bfFields(def){ return def.grid ? def.upper.concat(def.low) : def.row; }
+function bitOwner(def, b){
+  for(const f of bfFields(def)){ if(b<=f.h && b>=f.l) return f.n; }
+  return "";
+}
+function bitOf(v, b){ return Math.floor(v/Math.pow(2,b))%2; }
+function renderBitfield(pre, changed){
+  bfPre = pre; bfChg = changed || [];
+  if($("bfauto").checked && bfChg.length){
+    for(const k of BFPRIORITY){ if(bfChg.includes(k)){ bfCur = k; break; } }
+    $("bfselect").value = bfCur;
+  }
+  const def = BF[bfCur];
+  if(!def) return;
+  const val = state[bfCur];
+  const old = (pre===null||pre===undefined) ? null : pre[bfCur];
+
+  $("bfvalue").innerHTML = '<span class="bfc">'+def.name+"</span> = "+(val===null?"—（尚未写入，继续单步观察）":hx16(val));
+
+  let chgTxt = "";
+  if(val!==null){
+    const ov = (old===null||old===undefined)?0:old;
+    const xs = [];
+    for(let b=0;b<64;b++){
+      if(bitOf(val,b)!==bitOf(ov,b)) xs.push("bit"+b+(bitOwner(def,b)?"("+bitOwner(def,b)+")":"")+": "+bitOf(ov,b)+"→"+bitOf(val,b));
+    }
+    chgTxt = xs.length ? "本步位变化："+xs.join(" · ") : (bfChg.includes(bfCur)?"本步重写了该寄存器（值未变）":"本步该寄存器无变化");
+  }
+  $("bfchg").textContent = chgTxt;
+
+  let h = "";
+  if(def.grid){
+    h += '<div class="bflbl">bits 63 … 28</div>';
+    h += '<div class="bfrow">'+def.upper.map(f=>fcell(f,val,old,false)).join("")+"</div>";
+    h += '<div class="bflbl">bits 27 … 0 —— AArch64 视图（本示例实际状态）</div>';
+    h += '<div class="bfgrid">'+def.low.map(f=>gcell(f,val,old,false)).join("")+"</div>";
+    h += '<div class="bflbl">bits 27 … 0 —— AArch32 视图（对照参考，本示例为 AArch64）</div>';
+    h += '<div class="bfgrid">'+def.alt.map(f=>gcell(f,val,old,true)).join("")+"</div>";
+  } else {
+    h += '<div class="bflbl">bits '+(def.row[0].h)+" … 0</div>";
+    h += '<div class="bfrow">'+def.row.map(f=>fcell(f,val,old,false)).join("")+"</div>";
+  }
+  $("bfwrap").innerHTML = h;
+
+  let dh = "";
+  if(val===null){
+    dh = '<div class="bde"><span class="m">该寄存器尚未被写入；单步到相关步骤时位图会自动出现。</span></div>';
+  } else {
+    for(const f of bfFields(def)){
+      const w = f.h-f.l+1;
+      const fv = fldv(val, f.h, f.l);
+      const ov = (old===null||old===undefined)?0:fldv(old, f.h, f.l);
+      if(f.res && fv===0) continue;
+      const chg = fv!==ov;
+      let m = "";
+      if(f.d){ m = (typeof f.d==="function") ? f.d(fv, val) : f.d; }
+      dh += '<div class="bde'+(chg?" chg":"")+'"><span class="n">'+f.n+'</span><span class="b">['+bitrange(f)+']</span><span class="v">= '+fvstr(fv,w)+'</span><span class="m">'+m+"</span></div>";
+    }
+    if(def.note) dh += '<div class="bde"><span class="m">'+def.note+"</span></div>";
+    if(def.alt) dh += '<div class="bde"><span class="m">第二行 AArch32 视图字段（Q、IT、GE、E、T、M[4]）仅 AArch32 状态有效，本示例恒为 0/无效，仅供对照。</span></div>';
+  }
+  $("bfdecode").innerHTML = dh;
+}
+
+function freshState(){
+  const st = {pc:A.start, el:3, mode:"EL3h", daif:15, secure:true, sp:0,
+    spEl1:null, spEl2:null, spEl3:null,
+    scr_el3:0xC0E, vbar_el3:null, cntfrq:null, cntpct:null, cntvct:null, cntvoff:0,
+    cntps_ctl:0, cntps_cval:null, cntps_tval:null,
+    cntp_ctl:0, cntp_cval:null, cntp_tval:null,
+    cntv_ctl:0, cntv_cval:null, cntv_tval:null,
+    cntkctl:0, gicc_ctlr:0, gicc_pmr:0, gic_en27:0, gic_en29:0, gic_en30:0, gic_en42:0,
+    gwdt_wcs:0, gwdt_wor:0, gwdt_iidr:null,
+    wd_hits:0, evt_wakes:0, wfe_mode:0, wfe_delta:0, irq_count:0, active:null, done:0};
+  for(let i=0;i<=30;i++) st["x"+i] = null;
+  return st;
+}
+
+function applyStep(st, s){
+  const changed = [];
+  for(const k in s.w){ if(st[k]!==s.w[k]){ st[k]=s.w[k]; changed.push(k); } }
+  if(s.to){
+    for(const k in s.to){ if(st[k]!==s.to[k]){ st[k]=s.to[k]; changed.push(k); } }
+  } else if(st.pc !== s.pc+4){
+    st.pc = s.pc+4; changed.push("pc");
+  }
+  return changed;
+}
+
+function hx16(v){ return v===null||v===undefined ? "—" : "0x"+v.toString(16).toUpperCase().padStart(8,"0").padStart(16,"0"); }
+function hx8(v){ return v===null||v===undefined ? "—" : "0x"+v.toString(16).toUpperCase().padStart(8,"0"); }
+
+const $ = id=>document.getElementById(id);
+let idx = 0, state = freshState(), playing = false, timer = null, vecCur = 3;
+
+const VTDEF = {
+  3:{name:"VBAR_EL3", bar:"vbar_el3",
+     live:{"0x100":"fiq_handler","0x300":"fiq_handler","0x500":"fiq_handler","0x700":"fiq_handler"},
+     def:"el3_unexpected_handler",
+     note:"EL3 表：定时器的 FIQ 从 +0x300（当前 EL + SP_ELx）进入 fiq_handler。"}
+};
+
+function buildStatic(){
+  const xr = $("xregs");
+  let h = "";
+  for(let i=0;i<=30;i++){
+    h += '<div class="rrow" id="r-x'+i+'"><span class="n">X'+i+'</span><span class="v na">—</span></div>';
+  }
+  xr.innerHTML = h;
+
+  const sr = $("sysregs");
+  h = "";
+  for(const g of SYSGROUPS){
+    h += '<h3>'+g.t+'</h3><div class="reggrid">';
+    for(const r of g.regs){
+      if(BF[r[0]]){
+        h += '<div class="rrow bf" id="r-'+r[0]+'" data-bf="'+r[0]+'" title="点击查看位域图"><span class="n">'+r[1]+'</span><span class="v na">—</span></div>';
+      } else {
+        h += '<div class="rrow" id="r-'+r[0]+'" title=""><span class="n">'+r[1]+'</span><span class="v na">—</span></div>';
+      }
+    }
+    h += "</div>";
+  }
+  sr.innerHTML = h;
+  sr.addEventListener("click", e=>{
+    const r = e.target.closest(".rrow");
+    if(!r || !r.dataset.bf) return;
+    bfCur = r.dataset.bf;
+    $("bfselect").value = bfCur;
+    $("bfauto").checked = false;
+    renderBitfield(bfPre, bfChg);
+    $("bfpanel").scrollIntoView({behavior:"smooth", block:"nearest"});
+  });
+
+  const bs = $("bfselect");
+  h = "";
+  for(const k of BFPRIORITY) h += '<option value="'+k+'">'+BF[k].name+"</option>";
+  bs.innerHTML = h;
+  bs.value = bfCur;
+  bs.addEventListener("change", ()=>{
+    bfCur = bs.value;
+    $("bfauto").checked = false;
+    renderBitfield(bfPre, bfChg);
+  });
+
+  $("vecsel").value = String(vecCur);
+  $("vecsel").addEventListener("change", ()=>{
+    vecCur = +$("vecsel").value;
+    renderVec(null);
+  });
+
+  const ph = $("phases");
+  h = "";
+  PHASES.forEach((p,i)=>{ h += '<span class="chip" data-ph="'+i+'">'+p.name+"</span>"; });
+  ph.innerHTML = h;
+  ph.addEventListener("click", e=>{
+    const c = e.target.closest(".chip");
+    if(!c) return;
+    const want = +c.dataset.ph;
+    let t = 0;
+    for(let i=0;i<STEPS.length;i++) if(STEPS[i].ph===want){ t=i; break; }
+    pause(); gotoIdx(t);
+  });
+
+  const tr = $("trace");
+  h = "";
+  let lastPh = -1;
+  STEPS.forEach((s,i)=>{
+    if(s.ph!==lastPh){
+      lastPh = s.ph;
+      h += '<div class="phdr">'+PHASES[s.ph].name+' <small>'+PHASES[s.ph].hint+"</small></div>";
+    }
+    h += '<div class="trow'+(s.hw?" hw":"")+'" data-i="'+i+'"><span class="a">'+hx8(s.pc)+'</span><span class="c">'+s.code+"</span></div>";
+  });
+  tr.innerHTML = h;
+  tr.addEventListener("click", e=>{
+    const r = e.target.closest(".trow");
+    if(!r) return;
+    pause(); gotoIdx(+r.dataset.i);
+  });
+}
+
+function renderVec(hitOff){
+  const d = VTDEF[vecCur];
+  const addr = state[d.bar];
+  $("vecaddr").textContent = d.name+" = "+(addr===null?"—（尚未设置）":hx8(addr))+" · "+d.note;
+  const groups = [
+    {t:"当前EL SP_EL0", base:0x000},
+    {t:"当前EL SP_ELx", base:0x200},
+    {t:"低EL AArch64", base:0x400},
+    {t:"低EL AArch32", base:0x600}
+  ];
+  const slots = [["0x000","同步"],["0x080","IRQ"],["0x100","FIQ"],["0x180","SError"],
+    ["0x200","同步"],["0x280","IRQ"],["0x300","FIQ"],["0x380","SError"],
+    ["0x400","同步"],["0x480","IRQ"],["0x500","FIQ"],["0x580","SError"],
+    ["0x600","同步"],["0x680","IRQ"],["0x700","FIQ"],["0x780","SError"]];
+  let h = "", gi = 0;
+  for(const g of groups){
+    h += '<div class="grouph">'+g.t+"</div>";
+    for(let s=0;s<4;s++){
+      const off = slots[gi][0];
+      const live = d.live[off];
+      const cls = "vcell"+(live?" live":"");
+      h += '<div class="'+cls+'" data-vec="'+off+'"><span class="off">+'+off+'</span> <span class="ty">'+slots[gi][1]+'</span><br><span class="hd">'+(live?live:d.def)+"</span></div>";
+      gi++;
+    }
+  }
+  $("vt").innerHTML = h;
+  if(hitOff!==undefined && hitOff!==null){
+    const cell = document.querySelector('.vcell[data-vec="'+hitOff+'"]');
+    if(cell){ cell.classList.remove("hit"); void cell.offsetWidth; cell.classList.add("hit"); }
+  }
+}
+
+function renderStage2(ev){
+  const p=state.cntpct, v=state.cntvct, off=state.cntvoff||0;
+  let diff="—";
+  if(p!==null && v!==null){
+    const d=(BigInt(p)-BigInt(v))&0xFFFFFFFFFFFFFFFFn;
+    diff="0x"+d.toString(16).toUpperCase().padStart(16,"0");
+  }
+  $("s2hdr").innerHTML = "CNTPCT_EL0 = <b>"+hx16(p)+"</b> · CNTVCT_EL0 = <b>"+hx16(v)+"</b> · CNTVOFF_EL2 = <b>"+hx16(off)+"</b> · 差值 = <b>"+diff+"</b><br>"+
+    "GICC_CTLR = <b>"+hx16(state.gicc_ctlr)+"</b>（FIQEn="+bitOf(state.gicc_ctlr,3)+" · EnableGrp0="+bitOf(state.gicc_ctlr,0)+"） · GICC_PMR = <b>"+hx16(state.gicc_pmr)+"</b>";
+
+  const rows=[
+    {id:"CNTPS",name:"安全物理",src:"CNTPCT",intid:29,ctl:state.cntps_ctl,cval:state.cntps_cval,tval:state.cntps_tval},
+    {id:"CNTP",name:"非安全 EL1 物理",src:"CNTPCT",intid:30,ctl:state.cntp_ctl,cval:state.cntp_cval,tval:state.cntp_tval},
+    {id:"CNTV",name:"EL1 虚拟",src:"CNTVCT",intid:27,ctl:state.cntv_ctl,cval:state.cntv_cval,tval:state.cntv_tval},
+    {id:"GWDT",name:"外部 MMIO",src:"自身时钟",intid:42,ctl:state.gwdt_wcs,cval:null,tval:null}
+  ];
+  let h='<div class="s2c h">定时器</div><div class="s2c h">比较源</div><div class="s2c h">CVAL / TVAL</div><div class="s2c h">INTID（GIC）</div><div class="s2c h">状态</div>';
+  for(const r of rows){
+    const en=bitOf(r.ctl,0), ist=bitOf(r.ctl,2);
+    const hit = state.active===r.intid;
+    const gic = state["gic_en"+r.intid] ? "已使能" : "未使能";
+    const val = r.id==="GWDT"
+      ? ('WOR <span class="sub">'+state.gwdt_wor+' ns</span>')
+      : ('CVAL '+hx8(r.cval)+'<br>TVAL '+(r.tval===null?"—":String(r.tval)));
+    let stTxt;
+    if(ist) stTxt='<span style="color:var(--irq)">已触发</span>';
+    else if(en) stTxt='<span style="color:var(--ok)">运行中</span>';
+    else if(r.cval!==null||r.tval!==null||(r.id==="GWDT"&&state.gwdt_wor>0)) stTxt='<span style="color:var(--dimmer)">已停</span>';
+    else stTxt='<span style="color:var(--dimmer)">未配置</span>';
+    h += '<div class="s2c'+(hit?" hit":"")+'">'+r.id+' <span class="sub">'+r.name+'</span></div>'
+       + '<div class="s2c">'+r.src+'</div>'
+       + '<div class="s2c">'+val+'</div>'
+       + '<div class="s2c">'+r.intid+' · '+gic+'</div>'
+       + '<div class="s2c'+(ist?" bad":"")+'">'+stTxt+'</div>';
+  }
+  $("s2tbl").innerHTML = h;
+}
+
+function setVal(id, txt, chg, title){
+  const el = $(id);
+  if(!el) return;
+  const v = el.querySelector(".v");
+  v.textContent = txt;
+  v.classList.toggle("na", txt==="—");
+  el.classList.toggle("chg", !!chg);
+  if(title!==undefined) el.title = title;
+}
+
+function renderRegs(changed){
+  const ch = new Set(changed);
+  for(let i=0;i<=30;i++) setVal("r-x"+i, state["x"+i]===null?"—":hx16(state["x"+i]), ch.has("x"+i));
+  for(const g of SYSGROUPS){
+    for(const r of g.regs){
+      const k = r[0];
+      let title = "";
+      if(k==="cntps_ctl"||k==="cntp_ctl"||k==="cntv_ctl")
+        title = "EN="+bitOf(state[k],0)+" IMASK="+bitOf(state[k],1)+" ISTATUS="+bitOf(state[k],2);
+      if(k==="cntkctl")
+        title = "EVNTEN="+bitOf(state[k],2)+" EVNTDIR="+bitOf(state[k],3)+" EVNTI="+fldv(state[k],7,4);
+      if(k==="gicc_ctlr")
+        title = "FIQEn="+bitOf(state[k],3)+" EnableGrp0="+bitOf(state[k],0);
+      if(k==="gwdt_wcs")
+        title = "EN="+bitOf(state[k],0)+" WS0="+bitOf(state[k],1)+" WS1="+bitOf(state[k],2);
+      setVal("r-"+k, state[k]===null?"—":hx16(state[k]), ch.has(k), title);
+    }
+  }
+  setVal("r-sp", state.sp===null?"—":hx16(state.sp), ch.has("sp"));
+  setVal("r-spel1", state.spEl1===null?"—":hx16(state.spEl1), ch.has("spEl1"));
+  setVal("r-spel2", state.spEl2===null?"—":hx16(state.spEl2), ch.has("spEl2"));
+  setVal("r-spel3", state.spEl3===null?"—":hx16(state.spEl3), ch.has("spEl3"));
+
+  $("v-pc").textContent = hx8(STEPS[idx].pc);
+  $("ts-pc").classList.toggle("chg", ch.has("pc"));
+  $("v-el").textContent = "EL"+state.el;
+  $("ts-el").classList.toggle("chg", ch.has("el"));
+  const d = state.daif;
+  $("daifl").innerHTML = ["D","A","I","F"].map((c,i)=>'<span class="'+(((d>>(3-i))&1)?"m":"")+'">'+c+"</span>").join(" ");
+  $("ts-daif").classList.toggle("chg", ch.has("daif"));
+}
+
+function renderEL(){
+  document.querySelectorAll(".elrow").forEach(r=>{ r.classList.toggle("on", +r.dataset.el===state.el); });
+  $("sp1").textContent = "SP_EL1 "+(state.spEl1===null?"—":hx8(state.spEl1));
+  $("sp2").textContent = "SP_EL2 "+(state.spEl2===null?"—":hx8(state.spEl2));
+  $("sp3").textContent = "SP_EL3 "+(state.spEl3===null?"—":hx8(state.spEl3));
+  const sec = $("secv");
+  sec.textContent = "Secure";
+  sec.classList.remove("ns");
+  $("modev").textContent = state.mode;
+}
+
+function elBadge(ev){
+  if(!ev || ev.vec===undefined) return;
+  const col = $("elcol"); if(!col) return;
+  const dst = col.querySelectorAll(".elrow").find(r=>+r.dataset.el===3);
+  if(!dst) return;
+  const b = document.createElement("div");
+  b.className = "tbadge up";
+  b.textContent = "▲ FIQ INTID "+(ev.irq!==undefined?ev.irq:"?")+" → +0x"+ev.vec.toString(16).toUpperCase()+"（fiq_handler）";
+  b.style.top = dst.offsetTop+"px";
+  col.appendChild(b);
+  setTimeout(()=>b.remove(), 1400);
+}
+
+const TAGCLS = {"[EL3]":"c-el3","[FIQ]":"c-irq","[OK]":"c-ok","[REG]":"c-reg","[INFO]":"c-info","[EVT]":"c-async","[WARN]":"c-warn"};
+
+function renderConsole(){
+  const c = $("console");
+  let h = "";
+  for(let i=0;i<=idx;i++){
+    for(const lg of STEPS[i].logs){
+      if(lg.k==="blank"){ h += '<div class="cl"></div>'; }
+      else if(lg.k==="banner"){ h += '<div class="cl banner">'+lg.t+"</div>"; }
+      else if(lg.k==="kv"){ h += '<div class="cl kv"><span class="kk">'+lg.key+":</span>"+lg.val+"</div>"; }
+      else if(lg.k==="step"){ h += '<div class="cl step">'+lg.t+"</div>"; }
+      else if(lg.k==="test"){ h += '<div class="cl test">'+lg.t+"</div>"; }
+      else if(lg.k==="ln"){ h += '<div class="cl"><span class="tag '+(TAGCLS[lg.tag]||"")+'">'+lg.tag+"</span>"+lg.t+"</div>"; }
+    }
+  }
+  c.innerHTML = h;
+  c.scrollTop = c.scrollHeight;
+}
+
+function renderDesc(changed){
+  const s = STEPS[idx];
+  $("dloc").textContent = s.loc + (s.hw?"  ·  硬件/隐含动作":"");
+  $("dcode").textContent = s.code;
+  $("descbox").classList.toggle("hwstep", !!s.hw);
+  $("ddesc").textContent = s.desc;
+  const parts = [];
+  for(const k in s.w){
+    if(k==="x30") continue;
+    const name = NAMEMAP[k] || k;
+    let val;
+    if(s.w[k]===null) val="—";
+    else if(DEC_KEYS.has(k)) val=String(s.w[k]);
+    else val=hx16(s.w[k]);
+    parts.push(name+" ← "+val);
+  }
+  if(s.w.x30!==undefined) parts.push("X30(LR) ← "+hx8(s.w.x30));
+  const w = $("writes");
+  if(parts.length){
+    w.innerHTML = "<div>本步效果：</div>"+parts.map(p=>"<div>  <b>"+p+"</b></div>").join("");
+    w.style.display = "block";
+  } else { w.style.display = "none"; }
+}
+
+function renderTrace(){
+  const cur = document.querySelector('.trow[data-i="'+idx+'"]');
+  document.querySelectorAll(".trow.cur").forEach(r=>r.classList.remove("cur"));
+  if(cur){ cur.classList.add("cur"); cur.scrollIntoView({block:"nearest"}); }
+  document.querySelectorAll(".chip.cur").forEach(c=>c.classList.remove("cur"));
+  const chip = document.querySelector('.chip[data-ph="'+STEPS[idx].ph+'"]');
+  if(chip) chip.classList.add("cur");
+}
+
+function renderProg(){
+  $("prog").textContent = "步骤 "+(idx+1)+"/"+STEPS.length+" · "+PHASES[STEPS[idx].ph].name;
+  $("bprev").disabled = idx===0;
+  $("bnext").disabled = idx===STEPS.length-1;
+}
+
+function gotoIdx(i, animate){
+  idx = Math.max(0, Math.min(STEPS.length-1, i));
+  const st = freshState();
+  let changed = [], pre = null;
+  for(let j=0;j<=idx;j++){
+    if(j===idx){
+      pre = {};
+      for(const k in BF) pre[k] = st[k];
+      changed = applyStep(st, STEPS[j]);
+    } else {
+      applyStep(st, STEPS[j]);
+    }
+  }
+  state = st;
+  const ev = STEPS[idx].ev;
+  if(ev && ev.kind==="exc" && ev.level){
+    vecCur = ev.level;
+    $("vecsel").value = String(vecCur);
+  }
+  renderTrace();
+  renderRegs(changed);
+  renderEL();
+  renderVec(animate!==false && ev && ev.vec!==undefined ? "0x"+ev.vec.toString(16) : null);
+  renderStage2(animate!==false ? ev : null);
+  renderDesc();
+  renderConsole();
+  renderProg();
+  renderBitfield(pre, changed);
+  if(animate!==false){
+    elBadge(ev);
+  }
+}
+
+function step(){ if(idx<STEPS.length-1) gotoIdx(idx+1); else pause(); }
+function play(){
+  if(playing) return;
+  playing = true;
+  $("bplay").textContent = "暂停";
+  const tick = ()=>{
+    if(!playing) return;
+    step();
+    if(idx>=STEPS.length-1){ pause(); return; }
+    timer = setTimeout(tick, +$("speed").value);
+  };
+  tick();
+}
+function pause(){
+  playing = false;
+  clearTimeout(timer);
+  $("bplay").textContent = "自动运行";
+}
+
+$("bnext").addEventListener("click", ()=>{ pause(); step(); });
+$("bprev").addEventListener("click", ()=>{ pause(); gotoIdx(idx-1); });
+$("bplay").addEventListener("click", ()=>{ playing?pause():play(); });
+$("breset").addEventListener("click", ()=>{ pause(); gotoIdx(0); });
+document.addEventListener("keydown", e=>{
+  if(e.target.tagName==="SELECT") return;
+  if(e.code==="Space"){ e.preventDefault(); playing?pause():play(); }
+  else if(e.code==="ArrowRight"){ e.preventDefault(); pause(); step(); }
+  else if(e.code==="ArrowLeft"){ e.preventDefault(); pause(); gotoIdx(idx-1); }
+  else if(e.code==="KeyR"){ pause(); gotoIdx(0); }
+});
+
+buildStatic();
+gotoIdx(0);
+</script>
+</body>
+</html>

@@ -35,12 +35,13 @@ $(OUTDIR)/%.o: $(SRCDIR)/%.S | $(OUTDIR)
 $(OUTDIR)/%.o: $(SRCDIR)/%.c | $(OUTDIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-# 关键：-machine virt,secure=on 使 CPU 复位进入 EL3（Secure 世界），全程 EL3
-# 运行；GIcv2 让示例用 GICD/GICC MMIO；定时器中断配成 Group0（FIQ）路由到 EL3。
-# 程序末尾死循环，按 Ctrl-C 退出。
+# 关键：-machine virt,secure=on,virtualization=on 使 CPU 复位进入 EL3（Secure 世界），
+# 同时实现 EL2，才能从 EL3 访问 CNTVOFF_EL2、演示定时器虚拟化；gicv2 让示例用
+# GICD/GICC MMIO；定时器中断配成 Group0（FIQ）路由到 EL3。
+# -device sbsa-gwdt 提供外部 MMIO 定时器（INTID 42），用于验证「外部定时器」。程序末尾死循环，随时退出。
 run: $(TARGET)
-	$(QEMU) -machine virt,secure=on,gic-version=2 -cpu cortex-a53 -nographic \
-	        -monitor none -net none -kernel $(TARGET)
+	$(QEMU) -machine virt,secure=on,virtualization=on,gic-version=2 -cpu cortex-a53 -nographic \
+	        -device sbsa-gwdt -monitor none -net none -kernel $(TARGET)
 
 disasm: $(TARGET)
 	$(OBJDUMP) -d --no-show-raw-insn $(TARGET) > $(OUTDIR)/kernel.dis
