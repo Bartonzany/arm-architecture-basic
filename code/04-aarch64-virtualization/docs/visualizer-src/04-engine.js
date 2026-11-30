@@ -187,9 +187,14 @@ const TCR_ROW = [
 ];
 
 const BF = {};
-for(const el of [1,2]){
+const SPSR_NOTE = {
+  1:"vIRQ/vFIQ/vSError 发生在 EL1 自身，硬件把 guest PSTATE 存进 SPSR_EL1（注意不是 SPSR_EL2）。",
+  2:"EL2 从 EL1 陷阱时保存 guest 的 PSTATE；ERET 恢复。",
+  3:"SMC/异常进入 EL3 时把来源（本例为 S.EL2）的 PSTATE 存进 SPSR_EL3；处理完 ERET 用它恢复。本例 EL3 只做安全 EL2 演示与 SMC 处理。"
+};
+for(const el of [1,2,3]){
   BF["spsr_el"+el] = {name:"SPSR_EL"+el, upper:SPSR_UPPER, low:SPSR_LOW, alt:SPSR_ALT, grid:true,
-    note:(el===2?"EL2 从 EL1 陷阱时保存 guest 的 PSTATE；ERET 恢复。":"vIRQ/vFIQ/vSError 发生在 EL1 自身，硬件把 guest PSTATE 存进 SPSR_EL1（注意不是 SPSR_EL2）。")+" M 决定返回 EL，DAIF 决定中断开关。"};
+    note:SPSR_NOTE[el]+" M 决定返回 EL，DAIF 决定中断开关。"};
 }
 BF.esr_el2 = {name:"ESR_EL2", row:ESR_ROW, note:"guest 的所有陷阱（TID3/TWI/NV/stage2 fault/HVC）都由 ESR_EL2 记录：EC=类别，ISS=细节（MRS 陷阱含寄存器编码，Data abort 含 DFSC）。"};
 BF.esr_el3 = {name:"ESR_EL3", row:ESR_ROW, note:"本例仅安全 EL2 的 SMC 入口使用（EC=0x17）。"};
@@ -202,7 +207,7 @@ BF.midr_el1 = {name:"MIDR_EL1", row:MIDR_ROW, note:"guest 读到的是 VPIDR_EL2
 BF.mpidr_el1 = {name:"MPIDR_EL1", row:MPIDR_ROW, note:"guest 读到的是 VMPIDR_EL2 的虚拟值。"};
 BF.sctlr_el1 = {name:"SCTLR_EL1", row:SCTLR_ROW, note:"guest 自己的 MMU 开关（stage 1）。复位值 0xC50838，STEP6 开 M 位。"};
 BF.tcr_el1 = {name:"TCR_EL1", row:TCR_ROW, note:"guest 的 stage1 页表形状。"};
-const BFPRIORITY = ["hcr_el2","hpfar_el2","spsr_el2","spsr_el1","esr_el2","esr_el3","scr_el3","vtcr_el2","vttbr_el2","midr_el1","mpidr_el1","sctlr_el1","tcr_el1"];
+const BFPRIORITY = ["hcr_el2","hpfar_el2","spsr_el2","spsr_el3","spsr_el1","esr_el2","esr_el3","scr_el3","vtcr_el2","vttbr_el2","midr_el1","mpidr_el1","sctlr_el1","tcr_el1"];
 
 let bfCur = "hcr_el2", bfPre = null, bfChg = [];
 

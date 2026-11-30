@@ -117,7 +117,7 @@ ok(byId["trace"].querySelectorAll(".phdr").length===11, "11 phase headers: "+byI
 ok(document.querySelectorAll(".trow").length===byId["trace"].querySelectorAll(".trow").length, "trace rows");
 ok(byId["vt"].querySelectorAll(".vcell").length===16, "16 vector cells");
 ok(document.querySelectorAll("[data-bf]").length>=10, "bf rows: "+document.querySelectorAll("[data-bf]").length);
-ok(byId["bfselect"].innerHTML.split("<option").length-1===13, "13 bfselect options: "+(byId["bfselect"].innerHTML.split("<option").length-1));
+ok(byId["bfselect"].innerHTML.split("<option").length-1===14, "14 bfselect options: "+(byId["bfselect"].innerHTML.split("<option").length-1));
 ok(byId["bfvalue"].innerHTML.includes("HCR_EL2"), "default bf = HCR_EL2: "+byId["bfvalue"].innerHTML);
 
 __gotoIdx(4);
