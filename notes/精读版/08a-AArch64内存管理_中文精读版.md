@@ -339,23 +339,87 @@ AArch64 支持三种颗粒：4KB、16KB、64KB。
 
 ### 6.2 控制翻译的寄存器
 
-地址翻译由一组系统寄存器共同控制：
+地址翻译由一组系统寄存器共同控制。下面用“位域视图”展开（以 EL1 为例；EL2/EL3 的同名寄存器字段位置基本对应，细节以 Arm ARM 为准）。
 
-- **SCTLR_ELx**
-  - M：启用 MMU；
-  - C：启用数据和统一缓存；
-  - EE：翻译表遍历的字节序。
-- **TTBR0_ELx 和 TTBR1_ELx**
-  - BADDR：翻译表起始的物理地址（PA；EL0/EL1 情况下为 IPA）；
-  - ASID：非全局翻译的地址空间标识符。
-- **TCR_ELx**
-  - PS/IPS：PA 或 IPA 空间大小、最大输出地址大小；
-  - TnSZ：表覆盖的地址空间大小；
-  - TGn：颗粒大小；
-  - SH/IRGN/ORGN：MMU 表遍历使用的可缓存性与可共享性；
-  - EPDn：禁用对特定表的表遍历。
-- **MAIR_ELx**
-  - Attr：控制 Stage 1 表中类型和可缓存性。
+#### SCTLR_EL1（MMU 相关位）
+
+| 位 | 字段 | 作用 |
+| --- | --- | --- |
+| 63:32 | RES0/实现定义 | 与 MMU 配置无关，见 Arm ARM |
+| 31:26 | RES0/其他控制位 | — |
+| 25 | EE | 翻译表遍历的字节序（0=小端，1=大端） |
+| 24 | E0E | EL0 数据端序 |
+| 23:20 | RES0/其他 | — |
+| 19 | WXN | 可写不可执行（W^X） |
+| 18 | nTWE | WFE 不陷入 |
+| 17 | RES0 | — |
+| 16 | nTWI | WFI 不陷入 |
+| 15 | UCT | EL0 可执行 cache 维护 |
+| 14 | DZE | EL0 可执行 DC ZVA |
+| 13 | RES0 | — |
+| 12 | I | 指令 cache 使能 |
+| 11:4 | RES0/其他 | — |
+| 3 | SA | SP 对齐检查 |
+| 2 | C | 数据/统一 cache 使能 |
+| 1 | A | 对齐检查 |
+| 0 | M | MMU 使能 |
+
+#### TTBR0_EL1 / TTBR1_EL1
+
+| 位 | 字段 | 作用 |
+| --- | --- | --- |
+| 63:48 | ASID | 非全局翻译的地址空间标识符（16 位；未实现 16 位 ASID 时高位 RES0） |
+| 47:1 | BADDR | 翻译表基址的 PA[47:1]（48 位 PA 时；4KB 对齐，寄存器 bit0 为 CnP） |
+| 0 | CnP | Common not Private：1 表示允许跨 PE 共享 TLB 项 |
+
+> `BADDR` 存的是表基址的 `[47:1]`，所以寄存器里的字段值是“表基址右移 1 位”；还原时 `BADDR << 1`。52 位 PA 时字段位段会调整，以 Arm ARM 为准。
+
+#### TCR_EL1
+
+| 位 | 字段 | 作用 |
+| --- | --- | --- |
+| 5:0 | T0SZ | 低地址区 VA 位数 = 64 − T0SZ |
+| 7 | EPD0 | 1=禁用 TTBR0 表遍历 |
+| 9:8 | IRGN0 | 表遍历 Inner cache 属性 |
+| 11:10 | ORGN0 | 表遍历 Outer cache 属性 |
+| 13:12 | SH0 | 表遍历 Shareability |
+| 15:14 | TG0 | 低地址区颗粒（00=4KB，01=64KB，10=16KB） |
+| 21:16 | T1SZ | 高地址区 VA 位数 = 64 − T1SZ |
+| 22 | A1 | 有效 ASID 选择（0=TTBR0_EL1.ASID，1=TTBR1_EL1.ASID） |
+| 23 | EPD1 | 1=禁用 TTBR1 表遍历 |
+| 25:24 | IRGN1 | 高地址区表遍历 Inner cache |
+| 27:26 | ORGN1 | 高地址区表遍历 Outer cache |
+| 29:28 | SH1 | 高地址区表遍历 Shareability |
+| 31:30 | TG1 | 高地址区颗粒 |
+| 34:32 | IPS | Stage 1 输出（IPA/PA）大小，最大输出地址 |
+| 36 | AS | 0=48 位 VA，1=52 位 VA |
+| 37 | TBI0 | 低地址区 Top Byte Ignore |
+| 38 | TBI1 | 高地址区 Top Byte Ignore |
+| 63:39 | RES0/其他 | — |
+
+#### MAIR_EL1
+
+| 位 | 字段 | 作用 |
+| --- | --- | --- |
+| 7:0 | Attr0 | 内存属性 0 |
+| 15:8 | Attr1 | 内存属性 1 |
+| 23:16 | Attr2 | 内存属性 2 |
+| 31:24 | Attr3 | 内存属性 3 |
+| 39:32 | Attr4 | 内存属性 4 |
+| 47:40 | Attr5 | 内存属性 5 |
+| 55:48 | Attr6 | 内存属性 6 |
+| 63:56 | Attr7 | 内存属性 7 |
+
+`MAIR_ELx` 每个 8 位 Attr 的常见编码：
+
+| Attr 值 | 类型 |
+| --- | --- |
+| `0x00` | Device-nGnRnE |
+| `0x04` | Device-nGnRE |
+| `0x08` | Device-nGRE |
+| `0x0C` | Device-GRE |
+| `0x44` | Normal，Inner/Outer Non-cacheable |
+| `0xFF` | Normal，Inner/Outer Write-Back Write-Allocate |
 
 ### 6.3 MMU 禁用
 
@@ -373,7 +437,7 @@ AArch64 支持三种颗粒：4KB、16KB、64KB。
 访问内存……在 MMU 关着时才最简单（VA == PA）
 ```
 
-复位后 `SCTLR.M` 天然为 0——CPU 一睁眼就在平坦映射下跑。所以所有启动代码（BL1/bootloader/U-Boot SPL）的前半程都在 VA=PA 下执行，直到把表建好才打开 M。
+复位后 `SCTLR.M` 天然为 0——CPU 一睁眼就在平坦映射下跑。所以所有启动代码（BL1/bootloader/U-Boot SPL）的前半程都在 VA=PA 下执行，直到把表建好才打开 MMU。
 
 > 别混淆“平坦映射”与**恒等映射（identity mapping）**：前者是 MMU 关着、硬件不翻译、彻底没有权限/属性检查；后者是 MMU 开着、建了表、表项恰好把 VA 映射到自己，完整经过 MMU 检查。两者软件效果都是 VA=PA。启动流程正好把两者衔接起来：先关着 MMU 平坦跑 → 建好含恒等映射的页表（保证开 M 前后取指地址无缝衔接）→ 打开 M → 后续再重映射成最终布局。
 

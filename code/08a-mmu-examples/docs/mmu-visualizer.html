@@ -1,0 +1,799 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AArch64 MMU 可视化 — 单步执行模拟器</title>
+<style>
+:root{
+  --bg:#0d1117; --panel:#161b22; --panel2:#1c2129; --border:#30363d;
+  --text:#c9d1d9; --dim:#8b949e; --dimmer:#6e7681;
+  --el0:#2ee65a; --el1:#00d2ff; --el2:#ff5aff; --el3:#ffcd00;
+  --sync:#4696ff; --async:#ff9600; --irq:#ff4646; --ok:#32ff32;
+  --hl:#58a6ff; --hwbg:#2d1e2e;
+}
+*{box-sizing:border-box; margin:0; padding:0}
+body{
+  background:var(--bg); color:var(--text);
+  font:14px/1.5 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  height:100vh; display:grid; grid-template-rows:auto minmax(0,1fr) 232px; overflow:hidden;
+}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace}
+
+header{
+  display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+  padding:8px 12px; border-bottom:1px solid var(--border); background:var(--panel);
+}
+header h1{font-size:16px; font-weight:600; margin-right:6px}
+header h1 small{color:var(--dim); font-weight:400; font-size:12px; margin-left:8px}
+.btn{
+  background:#21262d; color:var(--text); border:1px solid var(--border); border-radius:6px;
+  padding:5px 14px; cursor:pointer; font-size:13px;
+}
+.btn:hover{background:#30363d; border-color:#8b949e}
+.btn.primary{background:#1f6feb; border-color:#1f6feb; color:#fff}
+.btn.primary:hover{background:#388bfd}
+#prog{color:var(--dim); font-size:13px; margin-left:auto}
+#speed{background:#21262d; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:4px 6px}
+.help{color:var(--dimmer); font-size:12px; width:100%}
+kbd{background:#21262d; border:1px solid var(--border); border-bottom-width:2px; border-radius:4px; padding:0 5px; font-size:12px}
+
+#main{display:grid; grid-template-columns:420px minmax(420px,1fr) 480px; gap:8px; padding:8px; min-height:0}
+#main>div{min-height:0; overflow-y:auto; overflow-x:hidden}
+::-webkit-scrollbar{width:8px; height:8px}
+::-webkit-scrollbar-thumb{background:#30363d; border-radius:4px}
+::-webkit-scrollbar-track{background:transparent}
+
+.panel{background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:10px; margin-bottom:8px}
+.panel h3{font-size:13px; color:var(--dim); font-weight:600; margin-bottom:8px; letter-spacing:.5px}
+
+#phases{display:flex; flex-wrap:wrap; gap:4px; margin-bottom:8px}
+.chip{background:#21262d; border:1px solid var(--border); border-radius:20px; padding:3px 11px; font-size:12px; cursor:pointer; color:var(--dim)}
+.chip:hover{color:var(--text); border-color:#8b949e}
+.chip.cur{color:#fff; background:#1f6feb33; border-color:var(--hl)}
+
+.trow{display:grid; grid-template-columns:78px 1fr; gap:6px; padding:2px 6px; border-radius:4px; cursor:pointer; font-family:ui-monospace,Consolas,monospace; font-size:12.5px; border-left:2px solid transparent}
+.trow:hover{background:#21262d}
+.trow .a{color:var(--dimmer)}
+.trow.cur{background:#1f6feb2b; border-left-color:var(--hl)}
+.trow.cur .a{color:var(--hl)}
+.trow.hw{background:var(--hwbg)}
+.trow.hw.cur{background:#5c1e2e; border-left-color:#ff7b9c}
+.trow.hw .c{color:#ffb3c8}
+.phdr{margin:8px 0 3px; padding:4px 7px; font-size:12px; color:#ff7bf5; font-weight:600; background:#21262d; border-radius:4px; border-left:2px solid #ff7bf5}
+.phdr small{color:var(--dimmer); font-weight:400}
+
+#elcol{position:relative; display:flex; flex-direction:column; gap:6px}
+.elrow{border:1px solid var(--border); border-radius:6px; padding:6px 10px; display:flex; align-items:center; gap:10px; background:var(--panel2); transition:all .25s}
+.elrow .nm{font-weight:700; width:42px}
+.elrow .ds{color:var(--dim); font-size:12px; flex:1; min-width:0}
+.elrow .sp{font-size:11.5px; color:var(--dimmer); font-family:ui-monospace,monospace; margin-left:auto; white-space:nowrap}
+.elrow[data-el="2"] .sp,.elrow[data-el="1"] .sp,.elrow[data-el="0"] .sp{display:none}
+.elrow[data-el="3"] .nm{color:var(--el3)} .elrow[data-el="2"] .nm{color:var(--el2)}
+.elrow[data-el="1"] .nm{color:var(--el1)} .elrow[data-el="0"] .nm{color:var(--el0)}
+.elrow.on{border-color:currentColor; box-shadow:0 0 12px -2px currentColor; background:#21262d}
+.elrow[data-el="3"].on{color:var(--el3)} .elrow[data-el="2"].on{color:var(--el2)}
+.elrow[data-el="1"].on{color:var(--el1)} .elrow[data-el="0"].on{color:var(--el0)}
+.elrow.on .ds{color:#adbac7} .elrow.on .sp{color:#8b949e}
+.sec{font-size:10.5px; font-weight:700; padding:1px 7px; border-radius:9px; border:1px solid var(--dimmer); color:var(--dimmer); white-space:nowrap}
+.sec.s{border-color:var(--el3); color:var(--el3); background:#2b2405}
+.sec.ns{border-color:var(--sync); color:var(--sync); background:#0e1f33}
+#secstate{font-size:12px; color:var(--dim); margin-top:2px}
+#secstate b{color:var(--el3)}
+#secstate b.ns{color:var(--sync)}
+.tbadge{
+  position:absolute; left:50%; transform:translateX(-50%); white-space:nowrap;
+  padding:2px 12px; border-radius:14px; font-size:12.5px; font-weight:600; z-index:5;
+  animation:tfade 1.3s ease forwards; pointer-events:none;
+}
+.tbadge.up{background:#5c1e2e; color:#ff8fae; border:1px solid #ff7b9c}
+.tbadge.down{background:#12233d; color:#7fb4ff; border:1px solid #58a6ff}
+@keyframes tfade{0%{opacity:0; transform:translateX(-50%) scale(.85)} 12%{opacity:1; transform:translateX(-50%) scale(1)} 80%{opacity:1} 100%{opacity:0}}
+
+.vhead{display:flex; gap:8px; align-items:center; margin-bottom:8px; flex-wrap:wrap}
+#vecsel{background:#21262d; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:4px 7px; font-size:13px}
+#vecaddr{font-family:ui-monospace,monospace; font-size:12px; color:var(--dimmer)}
+#vt{display:grid; grid-template-columns:auto repeat(4,1fr); gap:4px; font-size:11.5px}
+#vt .grouph{color:var(--dim); font-size:11px; display:flex; align-items:center; justify-content:center; text-align:center; border:1px dashed var(--border); border-radius:4px; padding:2px 6px; white-space:nowrap; line-height:1.35}
+.vcell{border:1px solid var(--border); border-radius:4px; padding:4px 5px; background:var(--panel2); font-family:ui-monospace,monospace}
+.vcell .off{color:var(--dimmer)}
+.vcell .ty{color:var(--text); font-weight:600}
+.vcell .hd{color:var(--dimmer); font-size:10.5px}
+.vcell.hot{border-color:#3d5a8c}
+.vcell.live{border-color:#2ea043; background:#0f2d1a; box-shadow:0 0 0 1px #2ea043 inset}
+.vcell.live .ty{color:var(--ok)}
+.vcell.live .hd{color:#4fd36e}
+.vcell.hit{animation:vhit 1s ease}
+@keyframes vhit{0%,100%{background:var(--panel2)} 15%{background:#8c2f45; box-shadow:0 0 10px #ff464688}}
+
+#s2hdr{font-family:ui-monospace,monospace; font-size:11.5px; color:var(--dim); margin-bottom:8px; line-height:1.6}
+#s2hdr b{color:var(--text); font-weight:400}
+#s2tbl{display:grid; grid-template-columns:104px 1fr 104px 1fr 150px; gap:4px; font-family:ui-monospace,monospace; font-size:11.5px}
+.s2c{border:1px solid var(--border); border-radius:4px; padding:3px 6px; background:var(--panel2); overflow:hidden}
+.s2c.h{color:var(--dimmer); font-size:10.5px; text-align:center}
+.s2c.ok{border-color:#2ea043; color:var(--ok)}
+.s2c.bad{border-color:#ff4646; color:#ff8fae; background:#2d1e1e}
+.s2c.dim{color:var(--dimmer)}
+.s2c.hit{animation:vhit 1s ease}
+.s2c .sub{color:var(--dimmer); font-size:10px}
+
+#descbox .code{font-family:ui-monospace,monospace; font-size:13.5px; color:#fff; background:#21262d; padding:6px 10px; border-radius:6px; margin-bottom:8px; border-left:3px solid var(--hl)}
+#descbox.hwstep .code{border-left-color:#ff7b9c; color:#ffb3c8}
+#descbox .loc{color:var(--dimmer); font-size:12px; margin-bottom:6px}
+#descbox .d{color:#adbac7; font-size:13.5px; margin-bottom:8px}
+#writes{font-family:ui-monospace,monospace; font-size:12px; color:var(--dim); background:#0d1117; border:1px solid var(--border); border-radius:6px; padding:6px 10px}
+#writes div{padding:1px 0}
+#writes b{color:var(--el1); font-weight:400}
+
+.reggrid{display:grid; grid-template-columns:repeat(2,1fr); gap:3px 10px; font-family:ui-monospace,monospace; font-size:12.5px}
+.rrow{display:flex; justify-content:space-between; gap:6px; border-radius:3px; padding:1px 4px}
+.rrow .n{color:var(--dim)}
+.rrow .v{color:var(--text); white-space:nowrap}
+.rrow .v.na{color:var(--dimmer)}
+.rrow.chg{background:#1f6feb33}
+.rrow.chg .v{color:var(--hl)}
+#topstate{display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-bottom:8px}
+.ts{background:var(--panel2); border:1px solid var(--border); border-radius:6px; padding:5px 8px; font-family:ui-monospace,monospace; font-size:12.5px}
+.ts .lbl{color:var(--dimmer); font-size:10.5px}
+.ts .val{font-size:14px; margin-top:1px}
+.ts.chg{border-color:var(--hl)} .ts.chg .val{color:var(--hl)}
+#daifl span{padding:0 2px; color:var(--dimmer)}
+#daifl span.m{color:var(--irq); font-weight:700}
+#xregs{display:grid; grid-template-columns:repeat(3,1fr); gap:2px 8px; font-family:ui-monospace,monospace; font-size:11.5px}
+#spgrid{margin-bottom:8px}
+
+#bfpanel .bfhead{display:flex; gap:8px; align-items:center; margin-bottom:8px; flex-wrap:wrap}
+#bfselect{background:#21262d; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:4px 7px; font-size:13px}
+.bfauto{font-size:12px; color:var(--dim); display:flex; align-items:center; gap:4px; cursor:pointer; user-select:none}
+#bfvalue{font-size:13.5px; color:#fff; margin-bottom:6px; font-family:ui-monospace,monospace}
+#bfvalue .bfc{color:var(--el1)}
+#bfchg{font-family:ui-monospace,monospace; font-size:12px; color:#ff8fae; margin-bottom:6px; line-height:1.5}
+#bfwrap{overflow-x:auto; padding-bottom:4px}
+.bfrow{display:flex; gap:2px; margin-bottom:3px}
+.bfgrid{display:grid; grid-template-columns:repeat(28, minmax(23px,1fr)); gap:2px; margin-bottom:3px}
+.bcell{border:1px solid var(--border); border-radius:3px; background:var(--panel2); text-align:center; padding:2px 1px; min-width:0; overflow:hidden; line-height:1.3}
+.bcell .bn{font-size:9px; color:var(--dimmer); font-family:ui-monospace,monospace}
+.bcell .bfn{font-size:10.5px; font-weight:600; color:var(--text)}
+.bcell.res .bfn{color:var(--dimmer); font-weight:400}
+.bcell .bv{font-size:10px; color:var(--dim); font-family:ui-monospace,monospace}
+.bcell.set{background:#0f2d1a; border-color:#2ea043}
+.bcell.set .bv{color:var(--el0)}
+.bcell.alt{opacity:.72}
+.bcell.flip{animation:bitflip 1.1s ease}
+@keyframes bitflip{0%,100%{} 12%{background:#5c1e2e; border-color:#ff7b9c; box-shadow:0 0 8px #ff464666}}
+.bflbl{font-size:10.5px; color:var(--dimmer); margin:5px 0 2px}
+#bfdecode{margin-top:8px; border-top:1px dashed var(--border); padding-top:6px; max-height:250px; overflow-y:auto}
+.bde{display:grid; grid-template-columns:88px 62px 1fr; column-gap:8px; row-gap:2px; font-size:12px; padding:3px 5px; font-family:ui-monospace,monospace; border-radius:3px; align-items:baseline}
+.bde .n{color:var(--el1); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.bde .b{color:var(--dimmer); white-space:nowrap}
+.bde .v{color:var(--text); white-space:nowrap}
+.bde .m{grid-column:1 / -1; color:var(--dim); font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; line-height:1.5}
+.bde.chg{background:#5c1e2e55}
+.bde.chg .v{color:#ff8fae}
+.rrow.bf{cursor:pointer}
+.rrow.bf:hover{background:#21262d}
+.rrow.bf .n{border-bottom:1px dotted var(--hl)}
+
+#console{margin:0 8px 8px; background:#0a0d12; border:1px solid var(--border); border-radius:8px; overflow-y:auto; padding:8px 12px; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:13px; line-height:1.6}
+.cl{white-space:pre; min-height:17px}
+.cl .tag{display:inline-block; min-width:8ch}
+.c-el0{color:var(--el0)} .c-el1{color:var(--el1)} .c-el2{color:var(--el2)} .c-el3{color:var(--el3)}
+.c-el2y{color:var(--el3)} .c-serr{color:var(--async)}
+.c-sync{color:var(--sync)} .c-async{color:var(--async)} .c-irq{color:var(--irq)} .c-ok{color:var(--ok); font-weight:600}
+.c-reg{color:#7d8a99} .c-ret{color:#7d8a99} .c-warn{color:#ffb929} .c-info{color:var(--el1)}
+.cl.banner{color:var(--sync); font-weight:700}
+.cl.step{color:#ff7bf5; font-weight:700}
+.cl.test{color:var(--el1); font-weight:700}
+.cl.kv .kk{display:inline-block; min-width:18ch; color:#fff; font-weight:700}
+.cl.kv{color:#c9d1d9}
+/* ===== MMU 专用（补齐事件/标签配色） ===== */
+#vaaddr{font-family:ui-monospace,monospace;font-size:12px;color:var(--dimmer)}
+#vasel{background:#21262d;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 7px;font-size:13px}
+select option{background:#1c2129;color:var(--text)}
+#event{font-size:12.5px;line-height:1.6}
+.evtitle{font-weight:700;margin-bottom:4px}
+.evtitle.exc{color:#ff7b9c}.evtitle.at{color:var(--el2)}.evtitle.tlb{color:var(--async)}.evtitle.ok{color:var(--ok)}
+.evline{font-family:ui-monospace,monospace;font-size:11.5px;color:#adbac7}
+.c-PTE{color:var(--el0)} .c-MMU{color:var(--el1)} .c-EXC{color:#ff7b9c} .c-AT{color:var(--el2)} .c-TLB{color:var(--async)}
+#s2hdr b{color:var(--text);font-weight:400}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>AArch64 MMU · 单步可视化<small>EL3→NS.EL1 · L0→L3 页表 · block/page · 属性/权限 · AT · TLBI/BBM · 数据取自 08a 源码与 QEMU 实跑</small></h1>
+  <button class="btn" id="breset">重置</button>
+  <button class="btn" id="bprev">上一步</button>
+  <button class="btn" id="bnext">下一步</button>
+  <button class="btn primary" id="bplay">自动运行</button>
+  <select id="speed">
+    <option value="1200">慢速</option>
+    <option value="500" selected>中速</option>
+    <option value="180">快速</option>
+    <option value="50">极速</option>
+  </select>
+  <span id="prog">步骤 0/0</span>
+  <span class="help">快捷键：<kbd>Space</kbd> 运行/暂停 · <kbd>→</kbd> 单步 · <kbd>←</kbd> 回退 · <kbd>R</kbd> 重置 · 点击左侧任意指令行可跳转</span>
+</header>
+
+<div id="main">
+  <div id="left">
+    <div id="phases"></div>
+    <div class="panel" style="padding:6px">
+      <h3 style="padding:0 6px">执行轨迹（PC · 指令）</h3>
+      <div id="trace"></div>
+    </div>
+  </div>
+
+  <div id="mid">
+    <div class="panel">
+      <h3>异常级别（当前执行位置）</h3>
+      <div id="elcol">
+        <div class="elrow" data-el="3"><span class="nm">EL3</span><span class="ds">Secure 固件（复位后引导）</span><span class="sp" id="sp3">SP_EL3</span></div>
+        <div class="elrow" data-el="2"><span class="nm">EL2</span><span class="ds">本示例未使用（仅设 VTTBR.VMID）</span><span class="sp" id="sp2">SP_EL2</span></div>
+        <div class="elrow" data-el="1"><span class="nm">EL1</span><span class="ds">MMU 示例主体（非安全 EL1h）</span><span class="sp" id="sp1">SP_EL1</span></div>
+        <div class="elrow" data-el="0"><span class="nm">EL0</span><span class="ds">本示例未使用</span><span class="sp" id="sp0">SP_EL0</span></div>
+      </div>
+      <div id="secstate">安全状态：<b id="secv">Secure</b> · 模式 <span class="mono" id="modev">EL3h</span></div>
+    </div>
+
+    <div class="panel">
+      <h3>异常向量表</h3>
+      <div class="vhead">
+        <select id="vecsel"><option value="1">VBAR_EL1（EL1 表）</option></select>
+        <span id="vecaddr">—</span>
+      </div>
+      <div id="vt"></div>
+    </div>
+
+    <div class="panel" id="s2panel">
+      <h3>地址翻译（VA → L0→L1→L2→L3 → PA）</h3>
+      <div class="vhead">
+        <select id="vasel"></select>
+        <span id="vaaddr">—</span>
+      </div>
+      <div id="s2hdr">—</div>
+      <div id="s2tbl"></div>
+    </div>
+
+    <div class="panel" id="bfpanel">
+      <h3>位域视图（点击右侧带虚线的寄存器名可切换）</h3>
+      <div class="bfhead">
+        <select id="bfselect"></select>
+        <label class="bfauto"><input type="checkbox" id="bfauto" checked> 跟随寄存器变化</label>
+      </div>
+      <div id="bfvalue">—</div>
+      <div id="bfchg"></div>
+      <div id="bfwrap"></div>
+      <div id="bfdecode"></div>
+    </div>
+
+    <div class="panel" id="descpanel">
+      <h3>当前步骤</h3>
+      <div id="descbox">
+        <div class="loc" id="dloc"></div>
+        <div class="code" id="dcode"></div>
+        <div class="d" id="ddesc"></div>
+        <div id="writes"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="right">
+    <div class="panel">
+      <h3>核心状态</h3>
+      <div id="topstate">
+        <div class="ts" id="ts-pc"><div class="lbl">PC</div><div class="val" id="v-pc">—</div></div>
+        <div class="ts" id="ts-el"><div class="lbl">当前 EL</div><div class="val" id="v-el">—</div></div>
+        <div class="ts" id="ts-mm"><div class="lbl">MMU (M)</div><div class="val" id="v-mm">—</div></div>
+      </div>
+      <div class="reggrid" id="spgrid">
+        <div class="rrow" id="r-sp"><span class="n">SP（当前）</span><span class="v">—</span></div>
+        <div class="rrow" id="r-spel1"><span class="n">SP_EL1</span><span class="v">—</span></div>
+        <div class="rrow" id="r-spel0"><span class="n">SP_EL0</span><span class="v">—</span></div>
+      </div>
+      <h3 style="margin-top:6px">通用寄存器 X0–X30</h3>
+      <div id="xregs"></div>
+    </div>
+
+    <div class="panel" id="sysregs"></div>
+
+    <div class="panel" id="evpanel">
+      <h3>事件（异常 / AT / TLB）</h3>
+      <div id="event">—</div>
+    </div>
+  </div>
+</div>
+
+<div id="console"></div>
+
+<script>
+"use strict";
+
+/* ---------- 描述符构造辅助 ---------- */
+const T = (next, h) => ({ type:"table", next, h: h || null });
+const B = (pa, h, kind, attr, af, ap, uxn) => ({ type:"block", pa, h, kind, attr, af, ap, uxn:+uxn });
+const P = (pa, h, kind, attr, af, ap, uxn) => ({ type:"page",  pa, h, kind, attr, af, ap, uxn:+uxn });
+const INV = (h) => ({ type:"invalid", h: h || "0x0000000000000000" });
+
+/* 数据页物理地址 */
+const PA_A = "0x40007000", PA_B = "0x40006000", PA_RO = "0x40005000";
+
+/* ---------- 9 个阶段的步骤 ----------
+ * 每个步骤：p 阶段, t 轨迹标题, code 指令, loc 位置, d 说明,
+ *           w 状态写入(regs/td/event/va/focus), logs 控制台行
+ */
+const STEPS = [
+/* ===== 阶段 0：复位与 EL3 引导 → NS.EL1 ===== */
+{p:0,hw:true,t:"复位进入 EL3",code:"— RESET —",loc:"QEMU 复位",d:"QEMU 以 secure=on,virtualization=on 复位，PE 进入 EL3（Secure）。",w:{el:3,mode:"EL3h",secure:true,daif:15},logs:["===== AArch64 MMU 验证 启动 =====","Exception level: EL1 (Non-secure)","Granule: 4KB"]},
+{p:0,t:"装 EL1 向量表",code:"msr vbar_el1, #vector_table",loc:"boot.S",d:"EL3 里先把 VBAR_EL1 指向 EL1 向量表；EL1h 下的同步异常命中 +0x200。",w:{regs:{vbar_el1:"0x0000000040000800"}},logs:["[REG] VBAR_EL1 = 0x0000000040000800"]},
+{p:0,t:"SCR_EL3：NS=1,RW=1",code:"msr scr_el3, #((1<<10)|1)",loc:"boot.S",d:"NS=1 进入非安全世界；RW=1 让 EL1 使用 AArch64。",w:{regs:{scr_el3:"0x0000000000000401"}},logs:["[REG] SCR_EL3 = 0x0000000000000401（NS=1, RW=1）"]},
+{p:0,t:"HCR_EL2：RW=1",code:"msr hcr_el2, #(1<<31)",loc:"boot.S",d:"从 EL3 直接 ERET 到 EL1 时，HCR_EL2.RW=1 是 EL1 用 AArch64 的必要条件。",w:{regs:{hcr_el2:"0x0000000080000000"}},logs:["[REG] HCR_EL2 = 0x0000000080000000（RW=1）"]},
+{p:0,t:"VTTBR_EL2：VMID=0x55",code:"msr vttbr_el2, #0x55<<48",loc:"boot.S",d:"只做 stage 1（HCR_EL2.VM=0），VTTBR 仅设 VMID，用于 TLB 标记。",w:{regs:{vttbr:"0x0055000000000000"}},logs:["[REG] VTTBR_EL2 = 0x0055000000000000（VMID=0x55）"]},
+{p:0,t:"预置 SP_EL1 / SPSR / ELR",code:"msr sp_el1,sp ; spsr_el3=0x3c5 ; elr_el3=el1_entry",loc:"boot.S",d:"目标状态 EL1h（0x3c5）+ 入口 el1_entry；SP_EL1 由 EL3 预置。",w:{sp_el1:"0x000000004000f000",regs:{spsr_el3:"0x00000000000003c5",elr_el3:"0x0000000040000054"}},logs:["[REG] SPSR_EL3 = 0x00000000000003c5（EL1h）","[REG] ELR_EL3 = 0x0000000040000054（el1_entry）"]},
+{p:0,t:"ERET：EL3 → NS.EL1",code:"eret",loc:"boot.S",d:"EL3 把控制权交给非安全 EL1；EL 只在这一步改变。",to:{el:1,mode:"EL1h",secure:false,daif:15,pc:0x40000054},logs:["[EL1] 已进入 EL1（Non-secure，EL1h）"]},
+{p:0,t:"el1_entry → main",code:"bl main",loc:"boot.S",d:"EL1 里设 SPSel=1、装栈，调用 main；main 清零状态并打印横幅后进入 STEP 1。",to:{pc:0x40001ac0},logs:["[MMU] 进入 main，开始 9 个 STEP"]},
+/* ===== 阶段 1：ID 寄存器与地址大小 ===== */
+{p:1,t:"读 ID_AA64MMFR0",code:"mrs x0, id_aa64mmfr0_el1",loc:"step1_ids",d:"读 MMFR0：PARange 字段=6 → 物理地址 52 位；据此后面把 TCR_EL1.IPS 选 32 位。",
+ w:{focus:null,va:"0x80000000",regs:{mmfr0:"0x0100032310201126"}},
+ logs:["","[STEP 1/9] ID 寄存器与地址大小（§4.3 / §6）","[REG] ID_AA64MMFR0_EL1 = 0x0100032310201126","[VAL] PARange = 6","[VAL] 物理地址位数 = 52"]},
+{p:1,t:"读 MMFR2.CnP",code:"mrs x0, id_aa64mmfr2_el1",loc:"step1_ids",d:"CnP（Common not Private）能力：为 1 时 TTBR0_EL1.CnP 可置 1，让相同 ASID 的翻译可跨核共享。",
+ w:{regs:{cnp:"1"}},logs:["[VAL] ID_AA64MMFR2.CnP = 1"]},
+{p:1,t:"读 VTTBR_EL2（VMID）",code:"ldr g_vttbr（boot 已写入 VMID）",loc:"boot.S",d:"本示例只做 stage 1（HCR_EL2.VM=0），stage 2 关闭，VTTBR_EL2 仅用于设 VMID=0x55。",
+ w:{regs:{vttbr:"0x0055000000000000"}},logs:["[REG] VTTBR_EL2（VMID=0x55） = 0x0055000000000000","[MMU] TCR_EL1.T0SZ=16 → 48 位 VA，4KB 颗粒，起始级别 L0"]},
+
+/* ===== 阶段 2：建页表（L0→L3、block/page）===== */
+{p:2,t:"L0[0] → L1",code:"l0[0] = l1 | DESC_TABLE",loc:"build_tables",d:"L0 只有一项有效：指向 L1 表。table 描述符 bit[1:0]=0b11。",
+ w:{focus:"l0_0",td:{l0_0:T("l1","0x000000004000d003")}},
+ logs:["","[STEP 2/9] 建立页表：L0→L3、block/page（§3 / §5 / §6）","[PTE] L0[0] = 0x000000004000d003  table  PA=0x4000d000"]},
+{p:2,t:"L1[0..2] → L2 表",code:"l1[i] = l2_i | DESC_TABLE",loc:"build_tables",d:"L1 依 VA[38:30] 分三段：0x0→l2_0、0x40000000→l2_1、0x80000000→l2_2。运行日志只打印 L1[1]。",
+ w:{focus:"l1_1",td:{l1_0:T("l2_0",null),l1_1:T("l2_1","0x000000004000b003"),l1_2:T("l2_2",null)}},
+ logs:["[PTE] L1[1]（0x4000_0000） = 0x000000004000b003  table  PA=0x4000b000"]},
+{p:2,t:"L2_0[0x48] UART 2MB Device block",code:"l2_0[0x48] = block_device(UART_BASE)",loc:"build_tables",d:"VA 0x09000000 落在 L2 索引 0x48：用 2MB block 直接映射，Device-nGnRnE、AF=1、RW、UXN=1。block 在此终止，不再下一级。",
+ w:{focus:"l2_0_48",va:"0x09000000",td:{l2_0_48:B("0x09000000","0x0040000009000405","Device-nGnRnE",1,1,0,1)}},
+ logs:["[PTE] L2_0[0x48]（UART 2MB device） = 0x0040000009000405  block  PA=0x09000000  AttrIndx=1 AF=1 AP=0"]},
+{p:2,t:"L2_1[0] RAM 2MB Normal block",code:"l2_1[0] = block_normal(RAM_BASE)",loc:"build_tables",d:"VA 0x40000000 起用 2MB block 覆盖代码/栈/.bss/页表：Normal WB、inner shareable、AF=1、RW。",
+ w:{focus:"l2_1_0",va:"0x40000000",td:{l2_1_0:B("0x40000000","0x0000000040000701","Normal",0,1,0,0)}},
+ logs:["[PTE] L2_1[0]（RAM 2MB block） = 0x0000000040000701  block  PA=0x40000000  AttrIndx=0 AF=1 AP=0"]},
+{p:2,t:"L2_2[0]/[0x80] → L3 表",code:"l2_2[0]=l3_test|3 ; l2_2[0x80]=l3_ro|3",loc:"build_tables",d:"0x80000000 与 0x90000000 各自下一级到 L3 表（4KB 页粒度）。",
+ w:{focus:"l2_2_0",va:"0x80000000",td:{l2_2_0:T("l3_test","0x0000000040009003"),l2_2_80:T("l3_ro","0x0000000040008003")}},
+ logs:["[PTE] L2_2[0x00]（→ L3_test） = 0x0000000040009003  table  PA=0x40009000","[PTE] L2_2[0x80]（→ L3_ro） = 0x0000000040008003  table  PA=0x40008000"]},
+{p:2,t:"L3_test[0] 4KB page → A",code:"l3_test[0] = page_rw(&test_page_a)",loc:"build_tables",d:"VA 0x80000000 最终落到 L3 索引 0：4KB page，映射到 test_page_a 物理页 0x40007000。",
+ w:{focus:"l3test_0",td:{l3test_0:P(PA_A,"0x0000000040007703","Normal",0,1,0,0)}},
+ logs:["[PTE] L3_test[0]（0x8000_0000 4KB page） = 0x0000000040007703  page  PA=0x40007000  AttrIndx=0 AF=1 AP=0"]},
+{p:2,t:"L3_ro[0] 只读 page",code:"l3_ro[0] = page_ro(&ro_page)",loc:"build_tables",d:"VA 0x90000000 → ro_page。AP[2]=1 表示只读（写会触发 permission fault）。",
+ w:{focus:"l3ro_0",va:"0x90000000",td:{l3ro_0:P(PA_RO,"0x0000000040005783","Normal",0,1,2,0)}},
+ logs:["[PTE] L3_ro[0]（0x9000_0000 RO page） = 0x0000000040005783  page  PA=0x40005000  AttrIndx=0 AF=1 AP=2"]},
+{p:2,t:"L2_2[0x100] 留空 → invalid",code:"/* 0xA000_0000 故意不填 */",loc:"build_tables",d:"VA 0xA0000000 对应 L2 索引 0x100，描述符保持 0（invalid）→ 访问时触发 translation fault。",
+ w:{focus:"l2_2_100",va:"0xA0000000",td:{l2_2_100:INV()}},
+ logs:["[PTE] L2_2[0x100]（0xA000_0000 未映射） = 0x0000000000000000  invalid"]},
+{p:2,t:"遍历示例：0x8000_0000",code:"walk(VA=0x8000_0000)",loc:"—",d:"L0[0]→L1[2]→L2[0]→L3[0]→offset 0，最终 PA=0x40007000。",
+ w:{focus:"l3test_0",va:"0x80000000"},logs:["[MMU] VA 0x8000_0000 → L0[0] / L1[2] / L2[0] / L3[0] / offset 0"]},
+{p:2,t:"遍历示例：0x0900_0000",code:"walk(VA=0x0900_0000)",loc:"—",d:"L0[0]→L1[0]→L2[0x48] 是 2MB block，到此终止（不再查 L3）。",
+ w:{focus:"l2_0_48",va:"0x09000000"},logs:["[MMU] VA 0x0900_0000 → L0[0] / L1[0] / L2[0x48]（2MB block，不再下一级）"]},
+
+/* ===== 阶段 3：配置并打开 MMU ===== */
+{p:3,t:"写 MAIR_EL1",code:"msr mair_el1, #0xFF",loc:"step3_enable_mmu",d:"MAIR：AttrIndx0=0xFF(Normal WB)，AttrIndx1=0x00(Device-nGnRnE)。描述符用 AttrIndx 选择。",
+ w:{focus:null,regs:{mair:"0x00000000000000ff"}},
+ logs:["","[STEP 3/9] 配置 TCR/TTBR/MAIR 并打开 MMU（§6.2 / §6.3）","[REG] MAIR_EL1 = 0x00000000000000ff"]},
+{p:3,t:"写 TCR_EL1",code:"msr tcr_el1, #0x3510",loc:"step3_enable_mmu",d:"T0SZ=16→48 位 VA；TG0=4KB；IRGN0/ORGN0=WB；SH0=inner；IPS=32 位。",
+ w:{regs:{tcr:"0x0000000000003510"}},
+ logs:["[REG] TCR_EL1 = 0x0000000000003510","[MMU] TCR_EL1.IPS=32 位（PS=0），本例所有地址均 < 4GB"]},
+{p:3,t:"写 TTBR0_EL1（ASID/CnP）",code:"msr ttbr0_el1, l0 | ASID<<48 | CnP",loc:"step3_enable_mmu",d:"TTBR0 高 16 位放 ASID=0x12，bit0 为 CnP（MMFR2.CnP=1 时置 1）。低 12 位是 L0 表地址。",
+ w:{regs:{ttbr0:"0x001200004000e001"}},
+ logs:["[REG] TTBR0_EL1（含 ASID/CnP） = 0x001200004000e001","[MMU] TTBR0: ASID=0x12；CnP 由 FEAT_CnP 决定（见上面的 ID_AA64MMFR2.CnP）"]},
+{p:3,t:"SCTLR_EL1.M=1 打开 MMU",code:"sctlr |= 1; msr sctlr_el1",loc:"step3_enable_mmu",d:"只开 M 位（不开 C/I，避免裸机 cache 维护）。开 MMU 后 UART 仍靠 Device 2MB block 可用。",
+ w:{regs:{sctlr:"0x0000000000c50839",probe:"0x1122334455667788"}},
+ logs:["[REG] SCTLR_EL1（开 MMU 前） = 0x0000000000c50838","[REG] SCTLR_EL1（开 MMU 后） = 0x0000000000c50839","[MMU] MMU 已打开：UART 通过 Device 2MB block 继续可用","[REG] 恒等映射读 g_probe = 0x1122334455667788"]},
+
+/* ===== 阶段 4：非恒等映射 ===== */
+{p:4,t:"通过 VA 0x8000_0000 写入",code:"*(u32*)0x80000000 = 0x12345678",loc:"step4_nonidentity",d:"VA 0x80000000（≠ PA）经页表翻译到 test_page_a（PA 0x40007000），写入 0x12345678。",
+ w:{focus:"l3test_0",va:"0x80000000",regs:{testA:PA_A,vaWrite:"0x12345678"}},
+ logs:["","[STEP 4/9] 非恒等映射：0x8000_0000 → test_page_a（§2 / §3）","[REG] test_page_a 物理地址 = 0x0000000040007000","[REG] 通过 VA 0x8000_0000 写入 = 0x0000000012345678"]},
+{p:4,t:"用符号读回 test_page_a",code:"v = *(u32*)test_page_a",loc:"step4_nonidentity",d:"用物理页符号读回同一值 → 证明 VA 与 PA 指向同一内存（非恒等映射生效）。",
+ w:{regs:{symRead:"0x0000000012345678"}},
+ logs:["[REG] 通过符号读 test_page_a = 0x0000000012345678"]},
+
+/* ===== 阶段 5：权限故障 ===== */
+{p:5,t:"写只读页 → permission fault",code:"str x0, [0x90000000]",loc:"step5_perm_fault",d:"0x90000000 映射到 AP[2]=1 的只读页；写触发 data abort（EC=0x25），DFSC=0x0F = Permission fault, level 3。",
+ w:{focus:"l3ro_0",va:"0x90000000",regs:{esr:"0x000000009600004f",far:"0x0000000090000000",elr:"0x0000000040002028",perm:"1"},
+    event:{kind:"exc",title:"Data abort · Permission fault (L3)",lines:["EC=0x25  DFSC=0x0F","FAR_EL1 = 0x90000000","ELR_EL1 += 4 跳过"]}},
+ logs:["","[STEP 5/9] 权限故障：写只读页 0x9000_0000（§6.2）","[EXC] synchronous exception (data abort)","[REG] ESR_EL1 = 0x000000009600004f","[REG] FAR_EL1 = 0x0000000090000000","[REG] ELR_EL1 = 0x0000000040002028","[EXC] EC=0x25 DFSC=0x0f Permission fault, level 3","[EXC] ELR_EL1 += 4，跳过 fault 指令后继续","[VAL] 权限故障计数 = 1","[MMU] 写只读页被拦截，处理器已 ELR+4 跳过并继续"]},
+
+/* ===== 阶段 6：翻译故障 ===== */
+{p:6,t:"读未映射页 → translation fault",code:"ldr x0, [0xA0000000]",loc:"step6_trans_fault",d:"0xA0000000 对应 L2[0x100] 描述符为 0（invalid）→ translation fault（DFSC=0x06 = level 2）。",
+ w:{focus:"l2_2_100",va:"0xA0000000",regs:{esr:"0x0000000096000006",far:"0x00000000a0000000",elr:"0x0000000040002064",trans:"1"},
+    event:{kind:"exc",title:"Data abort · Translation fault (L2)",lines:["EC=0x25  DFSC=0x06","FAR_EL1 = 0xA0000000","ELR_EL1 += 4 跳过"]}},
+ logs:["","[STEP 6/9] 翻译故障：访问未映射 0xA000_0000（§3 / §4.3）","[EXC] synchronous exception (data abort)","[REG] ESR_EL1 = 0x0000000096000006","[REG] FAR_EL1 = 0x00000000a0000000","[REG] ELR_EL1 = 0x0000000040002064","[EXC] EC=0x25 DFSC=0x06 Translation fault, level 2","[EXC] ELR_EL1 += 4，跳过 fault 指令后继续","[VAL] 翻译故障计数 = 1","[MMU] 未映射地址触发 translation fault，已继续"]},
+
+/* ===== 阶段 7：AT 地址翻译 ===== */
+{p:7,t:"AT S1E1R 0x8000_0000",code:"at s1e1r, x0; mrs par_el1",loc:"step7_at",d:"AT 让 MMU 查表并把结果写 PAR_EL1：成功时 PAR[47:12] 给 PA，bit0=0。",
+ w:{focus:"l3test_0",va:"0x80000000",regs:{par:"0xff00000040007b80"},
+    event:{kind:"at",title:"AT S1E1R 成功",lines:["PAR_EL1 = 0xFF00000040007B80","PA = 0x40007000"]}},
+ logs:["","[STEP 7/9] 地址翻译指令 AT 与 PAR_EL1（§9）","[AT] AT S1E1R 0x8000_0000 PAR_EL1=0xff00000040007b80  PA=0x0000000040007000"]},
+{p:7,t:"AT S1E1W 0x9000_0000（RO）",code:"at s1e1w, x0; mrs par_el1",loc:"step7_at",d:"写权限查询：RO 页对写产生权限故障，PAR[6:1] 给故障码（0x1F）。",
+ w:{focus:"l3ro_0",va:"0x90000000",regs:{par:"0x000000000000081f"},
+    event:{kind:"at",title:"AT S1E1W 故障 · Permission (L3)",lines:["PAR_EL1 = 0x000000000000081F","FST=0x0F Permission fault, level 3"]}},
+ logs:["[AT] AT S1E1W 0x9000_0000（RO） PAR_EL1=0x000000000000081f  FAULT: Permission fault, level 3"]},
+{p:7,t:"AT S1E1R 0xA000_0000（未映射）",code:"at s1e1r, x0; mrs par_el1",loc:"step7_at",d:"未映射 VA → 翻译故障，FST=0x06 translation fault, level 2。",
+ w:{focus:"l2_2_100",va:"0xA0000000",regs:{par:"0x000000000000080d"},
+    event:{kind:"at",title:"AT S1E1R 故障 · Translation (L2)",lines:["PAR_EL1 = 0x000000000000080D","FST=0x06 Translation fault, level 2"]}},
+ logs:["[AT] AT S1E1R 0xA000_0000（未映射） PAR_EL1=0x000000000000080d  FAULT: Translation fault, level 2"]},
+
+/* ===== 阶段 8：TLB / TLBI / BBM ===== */
+{p:8,t:"读 VA 建立 TLB 项",code:"test_page_a=0xAAAA; v1=*(u32*)0x80000000",loc:"step8_tlb_bbm",d:"先读一次 0x80000000，把 VA→A 的翻译装进 TLB，并读到 0xAAAA。",
+ w:{focus:"l3test_0",va:"0x80000000",regs:{read1:"0x000000000000aaaa"},event:{kind:"tlb",title:"TLB 建立",lines:["VA 0x80000000 → PA 0x40007000（A）"]}},
+ logs:["","[STEP 8/9] TLB 与 TLBI / BBM（§7）","[REG] 初始：VA→A = 0x000000000000aaaa"]},
+{p:8,t:"改 L3_test[0] → B",code:"l3_test[0] = page_rw(&test_page_b)",loc:"step8_tlb_bbm",d:"把 PTE 指向 test_page_b（PA 0x40006000），但不再 TLBI。注意 TLB 里仍是旧的 A 映射。",
+ w:{focus:"l3test_0",td:{l3test_0:P(PA_B,"0x0000000040006703","Normal",0,1,0,0)},regs:{testB:PA_B,par:"0xff00000040006b80"},
+    event:{kind:"at",title:"改 PTE 后 AT（看内存页表）",lines:["L3_test[0] → PA 0x40006000（B）","PAR_EL1 = 0xFF00000040006B80"]}},
+ logs:["[PTE] 改后 L3_test[0] = 0x0000000040006703  page  PA=0x40006000  AttrIndx=0 AF=1 AP=0","[REG] test_page_b PA = 0x0000000040006000","[AT] 改 PTE 后 AT S1E1R PAR_EL1=0xff00000040006b80  PA=0x0000000040006000"]},
+{p:8,t:"未 TLBI：仍读到旧值 A",code:"v2 = *(u32*)0x80000000",loc:"step8_tlb_bbm",d:"不改 TLB 直接用 VA 读，仍命中旧翻译 → 读到 A 的 0xAAAA（不是 B 的 0xBBBB）。这说明改页表后必须失效 TLB。",
+ w:{regs:{afterPte:"0x000000000000aaaa"},event:{kind:"tlb",title:"TLB 命中旧翻译",lines:["VA 仍译到 PA 0x40007000（A）","读到 0xAAAA"]}},
+ logs:["[REG] 改 PTE 后（未 TLBI） = 0x000000000000aaaa","[TLB] 仍读到旧值 0xAAAA → TLB 命中旧翻译"]},
+{p:8,t:"TLBI VAAE1IS 失效",code:"tlbi vaae1is, x0; dsb ish",loc:"tlbi_vaae1is",d:"按 VA 失效 TLB（所有 ASID），之后再查表就会用新 PTE。",
+ w:{focus:"l3test_0",regs:{par:"0xff00000040006b80"},event:{kind:"tlb",title:"TLBI 生效",lines:["VAAE1IS 按 VA 失效","之后 AT/访问看到新页表"]}},
+ logs:["[AT] TLBI 后 AT S1E1R PAR_EL1=0xff00000040006b80  PA=0x0000000040006000"]},
+{p:8,t:"TLBI 后读到新值 B",code:"v3 = *(u32*)0x80000000",loc:"step8_tlb_bbm",d:"失效后重新查表，VA 指向 B → 读到 0xBBBB。",
+ w:{regs:{afterTlbi:"0x000000000000bbbb"}},
+ logs:["[REG] TLBI VAAE1IS 后 = 0x000000000000bbbb"]},
+{p:8,t:"BBM：先失效再建立后不 TLBI",code:"l3=0; tlbi; l3=page(A); 读",loc:"step8_tlb_bbm",d:"BBM：先把 PTE 置 invalid 并 TLBI，再建立新映射（此处回到 A），之后无需再次 TLBI 即可读。",
+ w:{focus:"l3test_0",td:{l3test_0:P(PA_A,"0x0000000040007703","Normal",0,1,0,0)},regs:{bbm:"0x000000000000aaaa"},event:{kind:"tlb",title:"BBM 验证",lines:["invalid → TLBI → 建立 A","不再 TLBI，读到 0xAAAA"]}},
+ logs:["[REG] BBM 重建为 A（不再 TLBI） = 0x000000000000aaaa","[TLB] invalid→valid 不需要再次 TLBI，符合 §7.1"]},
+
+/* ===== 阶段 9：汇总 ===== */
+{p:9,t:"汇总",code:"— 验证完成 —",loc:"step9_summary",d:"block/page 描述符、属性/权限、AT、TLBI/BBM 全部验证通过。",
+ w:{focus:null,event:{kind:"ok",title:"全部验证完成",lines:["权限故障累计 = 1","翻译故障累计 = 1"]}},
+ logs:["","[STEP 9/9] 汇总","[VAL] 权限故障累计 = 1","[VAL] 翻译故障累计 = 1","[MMU] block/page、属性/权限、AT、TLBI/BBM 验证完成","","========== AArch64 MMU 验证 完成 =========="]},
+];
+
+const PHASES = [
+  {n:0,t:"复位/EL3 引导"},{n:1,t:"ID/地址大小"},{n:2,t:"建页表"},{n:3,t:"打开 MMU"},{n:4,t:"非等映射"},
+  {n:5,t:"权限故障"},{n:6,t:"翻译故障"},{n:7,t:"AT 翻译"},{n:8,t:"TLB/TLBI"},{n:9,t:"汇总"}
+];
+
+const VAS = [
+  {va:"0x80000000",label:"0x8000_0000",note:"测试页 RW → A"},
+  {va:"0x90000000",label:"0x9000_0000",note:"只读页"},
+  {va:"0xA0000000",label:"0xA000_0000",note:"未映射"},
+  {va:"0x09000000",label:"0x0900_0000",note:"UART 2MB block"}
+];
+
+/* ---------- 状态 ---------- */
+const $ = id => document.getElementById(id);
+let idx = 0, playing = false, timer = null, bfCur = "desc", bfPre = null, bfChg = [];
+
+/* ---------- 状态 ---------- */
+function freshState(){
+  return { pc:0x40000000, el:3, mode:"EL3h", secure:true, daif:15,
+    sp_el1:null, sp_el0:null, regs:{}, td:{}, event:null, va:"0x80000000", focus:null, desc:null, mmu:false };
+}
+let state = freshState();
+function applyStep(st, s){
+  const changed = [];
+  const w = s.w || {};
+  for(const k in w){
+    if(k==="regs"){ for(const r in w.regs){ st.regs[r]=w.regs[r]; changed.push(r); if(r==="sctlr") st.mmu=true; } }
+    else if(k==="td"){ for(const t in w.td){ st.td[t]=w.td[t]; changed.push("d_"+t); if(w.focus && t===w.focus && w.td[t].h) st.desc=w.td[t].h; } }
+    else if(k==="event"){ st.event=w.event; }
+    else if(k==="va"){ st.va=w.va; }
+    else if(k==="focus"){ st.focus=w.focus; }
+    else { st[k]=w[k]; changed.push(k); }
+  }
+  if(s.to){ for(const k in s.to){ st[k]=s.to[k]; changed.push(k); } }
+  else if(s.pc!==undefined){ st.pc=s.pc; changed.push("pc"); }
+  else { st.pc=(st.pc||0)+4; }
+  return changed;
+}
+function recompute(){
+  state=freshState();
+  let changed=[];
+  for(let j=0;j<=idx;j++){
+    if(j===idx) bfPre = { regs:Object.assign({},state.regs), desc:state.desc };
+    changed = applyStep(state, STEPS[j]);
+  }
+  bfChg = changed;
+}
+
+/* ---------- 页表遍历 ---------- */
+const LEVELS=[["L0",39],["L1",30],["L2",21],["L3",12]];
+function getDesc(tbl,i){
+  if(tbl==="l0") return i===0 ? state.td.l0_0||null : null;
+  if(tbl==="l1") return state.td["l1_"+i]||null;
+  if(tbl==="l2_0") return i===0x48 ? state.td.l2_0_48||null : null;
+  if(tbl==="l2_1") return i===0 ? state.td.l2_1_0||null : null;
+  if(tbl==="l2_2") return state.td["l2_2_"+i.toString(16)]||null;
+  if(tbl==="l3_test") return i===0 ? state.td.l3test_0||null : null;
+  if(tbl==="l3_ro") return i===0 ? state.td.l3ro_0||null : null;
+  return null;
+}
+function walk(vaStr){
+  const va=Number(vaStr); let tbl="l0", rows=[], pa=null, fault=null;
+  for(let lv=0;lv<4;lv++){
+    const i=Math.floor(va/Math.pow(2,LEVELS[lv][1]))%512, d=getDesc(tbl,i);
+    rows.push({lvl:LEVELS[lv][0], tbl, idx:i, d});
+    if(!d){ fault="页表尚未建立（"+LEVELS[lv][0]+"）"; break; }
+    if(d.type==="invalid"){ fault="translation fault, level "+lv; break; }
+    if(d.type==="block"||d.type==="page"){ pa=d.pa; break; }
+    if(d.type==="table"){ tbl=d.next; }
+  }
+  return {va:vaStr, rows, pa, fault};
+}
+
+/* ---------- 工具 ---------- */
+function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+function hx8(n){ return "0x"+(n>>>0).toString(16).padStart(8,"0"); }
+function toBig(v){ if(v===null||v===undefined) return null; try{ return BigInt(v); }catch(e){ return null; } }
+function hxBig(v){ return v===null?"—":"0x"+v.toString(16).padStart(16,"0"); }
+const F=(h,l,n,o)=>Object.assign({h,l,n},o||{});
+function fld(b,h,l){ const w=BigInt(h-l+1); return (b>>BigInt(l))&((1n<<w)-1n); }
+function fstr(fv,w){ if(fv===null) return "·"; return w<=4 ? fv.toString(2).padStart(w,"0") : "0x"+fv.toString(16); }
+function bitrange(f){ return f.h===f.l?String(f.h):f.h+":"+f.l; }
+const PHASE_T={0:"复位/EL3 引导",1:"ID/地址大小",2:"建页表",3:"打开 MMU",4:"非等映射",5:"权限故障",6:"翻译故障",7:"AT 翻译",8:"TLB/BBM",9:"汇总"};
+
+/* ---------- 位域定义 ---------- */
+const ROWS = {
+  desc:[F(1,0,"Type",{d:v=>v==1n?"block":v==3n?"table/page":"invalid"}),F(4,2,"AttrIndx"),F(7,6,"AP",{d:v=>v==0n?"RW":v==2n?"RO":String(v)}),F(9,8,"SH"),F(10,10,"AF"),F(47,12,"Output address"),F(54,54,"UXN")],
+  tcr:[F(5,0,"T0SZ",{d:v=>"VA "+(64-Number(v))+" 位"}),F(7,7,"EPD0"),F(9,8,"IRGN0"),F(11,10,"ORGN0"),F(13,12,"SH0"),F(15,14,"TG0",{d:v=>Number(v)===0?"4KB":Number(v)===1?"64KB":Number(v)===2?"16KB":"?"}),F(34,32,"IPS",{d:v=>"PA "+Number(v)})],
+  ttbr0:[F(0,0,"CnP"),F(47,1,"BADDR"),F(63,48,"ASID")],
+  sctlr:[F(0,0,"M",{d:v=>v?"MMU 开":"MMU 关"}),F(1,1,"A"),F(2,2,"C"),F(3,3,"SA"),F(12,12,"I")],
+  mair:[F(7,0,"Attr0",{d:"Normal WB"}),F(15,8,"Attr1",{d:"Device-nGnRnE"})],
+  esr:[F(5,0,"DFSC"),F(24,6,"RES0",{res:1}),F(25,25,"IL"),F(31,26,"EC",{d:v=>"0x"+Number(v).toString(16)})],
+  far:[F(63,0,"FAR",{d:"出错虚拟地址"})],
+  par:[F(0,0,"F",{d:v=>v?"翻译失败":"成功"}),F(6,1,"FST"),F(47,12,"PA")],
+  idmmfr0:[F(3,0,"PARange",{d:v=>"PA 索引 "+Number(v)})],
+  scr_el3:[F(0,0,"NS"),F(8,8,"HCE"),F(10,10,"RW")],
+  vttbr:[F(47,1,"BADDR"),F(63,48,"VMID")],
+  hcr_el2:[F(0,0,"VM"),F(31,31,"RW")]
+};
+const BFNAME={desc:"页表描述符（PTE）",tcr:"TCR_EL1",ttbr0:"TTBR0_EL1",sctlr:"SCTLR_EL1",mair:"MAIR_EL1",esr:"ESR_EL1",far:"FAR_EL1",par:"PAR_EL1",idmmfr0:"ID_AA64MMFR0",scr_el3:"SCR_EL3",vttbr:"VTTBR_EL2",hcr_el2:"HCR_EL2"};
+const BFPRIORITY=["desc","tcr","ttbr0","sctlr","mair","esr","far","par","idmmfr0","scr_el3","vttbr","hcr_el2"];
+
+function cellCore(f,val,old){
+  const w=f.h-f.l+1, fv=val===null?null:fld(val,f.h,f.l);
+  const ov=old===null?null:fld(old,f.h,f.l);
+  const set=fv!==null&&fv!==0n, flip=fv!==null&&ov!==null&&fv!==ov;
+  return {cls:"bcell"+(f.res?" res":"")+(set?" set":"")+(flip?" flip":""),fv,w};
+}
+function fcell(f,val,old){
+  const c=cellCore(f,val,old), mw=Math.max(28,f.n.length*7+9);
+  return '<div class="'+c.cls+'" style="flex-grow:'+c.w+';min-width:'+mw+'px"><div class="bn">'+bitrange(f)+'</div><div class="bfn">'+f.n+'</div><div class="bv">'+fstr(c.fv,c.w)+'</div></div>';
+}
+function renderBitfield(){
+  const key=bfCur, row=ROWS[key];
+  if($("bfauto").checked && bfChg.length){
+    if(state.focus && bfChg.includes("d_"+state.focus)) bfCur="desc";
+    else for(const k of BFPRIORITY){ if(k!=="desc" && bfChg.includes(k)){ bfCur=k; break; } }
+    $("bfselect").value=bfCur;
+  }
+  const raw = key==="desc" ? state.desc : state.regs[key];
+  const val = toBig(raw);
+  const oldRaw = bfPre ? (key==="desc"?bfPre.desc:bfPre.regs[key]) : null;
+  const old = toBig(oldRaw);
+  $("bfvalue").innerHTML='<span class="bfc">'+(BFNAME[key]||key)+"</span> = "+(val===null?"—（尚未写入，继续单步观察）":hxBig(val));
+  let xs=[];
+  if(val!==null && old!==null){ for(let b=0;b<64;b++){ const a=(old>>BigInt(b))&1n, c=(val>>BigInt(b))&1n; if(a!==c) xs.push("bit"+b+": "+a+"→"+c); } }
+  $("bfchg").textContent = val===null ? "" : (xs.length?("本步位变化："+xs.slice(0,12).join(" · ")+(xs.length>12?" …":"")):(bfChg.includes(key)?"本步重写了该寄存器（值未变）":"本步该寄存器无变化"));
+  $("bfwrap").innerHTML='<div class="bflbl">bits '+row[0].h+' … 0</div><div class="bfrow">'+row.map(f=>fcell(f,val,old)).join("")+'</div>';
+  let dh="";
+  if(val===null){ dh='<div class="bde"><span class="m">该寄存器/描述符尚未写入；单步到相关步骤时位图会自动出现。</span></div>'; }
+  else {
+    if(key==="desc") dh += '<div class="bde"><span class="m">页表描述符（PTE）：本步聚焦的 L0–L3 某一页表项。[1:0]=类型（01=block，11=table/page，00=invalid），[47:12] 为下一级表地址或物理地址，其余位为 AF/AP/AttrIndx/SH/UXN 等属性。</span></div>';
+    for(const f of row){
+      const w=f.h-f.l+1, fv=fld(val,f.h,f.l), ov=old===null?null:fld(old,f.h,f.l);
+      if(f.res && fv===0n) continue;
+      const chg=ov!==null && fv!==ov;
+      const m = f.d ? (typeof f.d==="function"?f.d(fv,val):f.d) : "";
+      dh += '<div class="bde'+(chg?" chg":"")+'"><span class="n">'+f.n+'</span><span class="b">['+bitrange(f)+']</span><span class="v">= '+fstr(fv,w)+'</span><span class="m">'+esc(m)+"</div>";
+    }
+  }
+  $("bfdecode").innerHTML=dh;
+}
+
+/* ---------- 渲染 ---------- */
+function renderPhases(){
+  const cur=STEPS[idx].p;
+  $("phases").innerHTML=PHASES.map(p=>{
+    const first=STEPS.findIndex(s=>s.p===p.n);
+    return '<span class="chip'+(p.n===cur?" cur":"")+'" data-jump="'+first+'">'+p.n+'. '+esc(p.t)+'</span>';
+  }).join("");
+}
+let PCS=[];
+/* 每个步骤对应的真实指令地址（取自 build/bare-metal/kernel.elf 反汇编） */
+const STEP_PC=[
+ ["复位进入 EL3",0x40000000],["装 EL1 向量表",0x4000000c],["SCR_EL3",0x40000014],["HCR_EL2",0x4000001c],
+ ["VTTBR_EL2：VMID",0x40000028],["预置 SP_EL1",0x4000003c],["ERET：EL3",0x40000050],["el1_entry → main",0x40000054],
+ ["读 ID_AA64MMFR0",0x40001db8],["读 MMFR2.CnP",0x40001dbc],["读 VTTBR_EL2",0x40001e28],
+ ["L0[0] → L1",0x40001e70],["L1[0..2]",0x40001e78],["L2_0[0x48]",0x40001ed8],["L2_1[0]",0x40001e88],
+ ["L2_2[0]/[0x80]",0x40001ea0],["L3_test[0] 4KB",0x40001eb4],["L3_ro[0]",0x40001ed0],["L2_2[0x100]",0x40001edc],
+ ["遍历示例：0x8000",0x40001ee0],["遍历示例：0x0900",0x40001ef0],
+ ["写 MAIR_EL1",0x40002010],["写 TCR_EL1",0x40002018],["写 TTBR0_EL1",0x4000201c],["SCTLR_EL1.M=1",0x4000208c],
+ ["通过 VA 0x8000",0x400020fc],["用符号读回",0x40002108],["写只读页",0x40002154],["读未映射页",0x40002190],
+ ["AT S1E1R 0x8000",0x400021c4],["AT S1E1W",0x400021dc],["AT S1E1R 0xA000",0x400021f4],
+ ["读 VA 建立 TLB",0x4000222c],["改 L3_test[0] → B",0x40002244],["未 TLBI",0x40002298],["TLBI VAAE1IS",0x400022d4],
+ ["TLBI 后读到新值 B",0x400022fc],["BBM",0x4000231c],["汇总",0x40002340]
+];
+function pcFor(s){ for(const e of STEP_PC){ if(s.t.indexOf(e[0])>=0) return e[1]; } return null; }
+function precomputePC(){
+  let prev=0x40000000; PCS=[];
+  for(const s of STEPS){ let p=(s.pc!=null)?s.pc:pcFor(s); if(p==null) p=prev+4; PCS.push(p); prev=p; }
+}
+function renderTrace(){
+  let h="", last=null;
+  STEPS.forEach((s,i)=>{
+    if(s.p!==last){ h+='<div class="phdr">STEP '+s.p+'/9 · '+esc(PHASE_T[s.p]||"")+'</div>'; last=s.p; }
+    h+='<div class="trow'+(i===idx?" cur":"")+(s.hw?" hw":"")+'" data-jump="'+i+'" title="'+esc(s.code)+'">'
+      +'<span class="a">'+hx8(PCS[i]||0)+'</span><span class="c">'+esc(s.code)+'</span></div>';
+  });
+  $("trace").innerHTML=h;
+  const on=$("trace").querySelector(".trow.cur"); if(on&&on.scrollIntoView) on.scrollIntoView({block:"nearest"});
+}
+function renderEL(){
+  document.querySelectorAll("#elcol .elrow").forEach(r=>r.classList.toggle("on", +r.dataset.el===state.el));
+  const v=$("secv"); v.textContent=state.secure?"Secure":"Non-secure"; v.className=state.secure?"":"ns";
+  $("modev").textContent=state.mode;
+}
+function renderRegs(){
+  $("v-pc").textContent=hx8(state.pc||0);
+  $("v-el").textContent="EL"+state.el;
+  $("v-mm").textContent=state.mmu?"ON (M=1)":"OFF";
+  const sp=document.querySelector("#r-sp .v"); if(sp) sp.textContent=state.sp_el1||"—";
+  const s1=document.querySelector("#r-spel1 .v"); if(s1) s1.textContent=state.sp_el1||"—";
+  const s0=document.querySelector("#r-spel0 .v"); if(s0) s0.textContent=state.sp_el0||"—";
+  let h="";
+  for(let i=0;i<=30;i++){ const v=state.regs["x"+i]; h+='<div class="rrow"><span class="n">X'+i+'</span><span class="v'+(v===undefined?" na":"")+'">'+(v===undefined?"—":esc(v))+'</span></div>'; }
+  $("xregs").innerHTML=h;
+}
+function renderSysregs(){
+  const groups=[
+    {t:"引导 / 虚拟化", regs:[["scr_el3","SCR_EL3"],["hcr_el2","HCR_EL2"],["vttbr","VTTBR_EL2"],["vbar_el1","VBAR_EL1"],["spsr_el3","SPSR_EL3"],["elr_el3","ELR_EL3"]]},
+    {t:"MMU 配置", regs:[["tcr","TCR_EL1"],["ttbr0","TTBR0_EL1"],["mair","MAIR_EL1"],["sctlr","SCTLR_EL1"],["idmmfr0","ID_AA64MMFR0"]]},
+    {t:"异常 / AT", regs:[["esr","ESR_EL1"],["far","FAR_EL1"],["elr","ELR_EL1"],["par","PAR_EL1"]]},
+    {t:"数据 / 计数", regs:[["testA","test_page_a PA"],["testB","test_page_b PA"],["probe","g_probe 读"],["read1","VA→值(初始)"],["afterPte","未TLBI读"],["afterTlbi","TLBI 后读"],["bbm","BBM 读"],["perm","权限故障数"],["trans","翻译故障数"]]}
+  ];
+  const changedKeys = new Set(bfChg||[]);
+  let h="";
+  groups.forEach(g=>{
+    h+='<h3>'+g.t+'</h3><div class="reggrid">';
+    g.regs.forEach(([k,label])=>{
+      const v=state.regs[k];
+      const chg=changedKeys.has(k)?" chg":"";
+      if(ROWS[k]) h+='<div class="rrow bf'+chg+'" data-bf="'+k+'" title="点击查看位域"><span class="n">'+esc(label)+'</span><span class="v'+(v===undefined?" na":"")+'">'+(v===undefined?"—":esc(v))+'</span></div>';
+      else h+='<div class="rrow'+chg+'"><span class="n">'+esc(label)+'</span><span class="v'+(v===undefined?" na":"")+'">'+(v===undefined?"—":esc(v))+'</span></div>';
+    });
+    h+='</div>';
+  });
+  $("sysregs").innerHTML=h;
+  $("sysregs").addEventListener("click", e=>{
+    const r=e.target.closest(".rrow.bf"); if(!r) return;
+    bfCur=r.dataset.bf; $("bfselect").value=bfCur; $("bfauto").checked=false; renderBitfield();
+  });
+}
+function renderVec(){
+  const addr=state.regs.vbar_el1;
+  $("vecaddr").textContent="VBAR_EL1 = "+(addr===undefined?"—（尚未设置）":addr)+" · EL1h 同步异常走 +0x200";
+  const groups=[{t:"当前EL SP_EL0",base:0x000},{t:"当前EL SP_ELx",base:0x200},{t:"低EL AArch64",base:0x400},{t:"低EL AArch32",base:0x600}];
+  const slots=[["0x000","同步"],["0x080","IRQ"],["0x100","FIQ"],["0x180","SError"],["0x200","同步"],["0x280","IRQ"],["0x300","FIQ"],["0x380","SError"],["0x400","同步"],["0x480","IRQ"],["0x500","FIQ"],["0x580","SError"],["0x600","同步"],["0x680","IRQ"],["0x700","FIQ"],["0x780","SError"]];
+  const live={"0x200":"sync_handler"};
+  let h="", gi=0;
+  for(const g of groups){
+    h+='<div class="grouph">'+g.t+'</div>';
+    for(let s=0;s<4;s++){
+      const off=slots[gi][0], l=live[off];
+      const cls="vcell"+(g.base===0x200?" hot":"")+(l?" live":"");
+      h+='<div class="'+cls+'" data-vec="'+off+'"><span class="off">+'+off+'</span> <span class="ty">'+slots[gi][1]+'</span><br><span class="hd">'+(l||"default_handler")+"</span></div>";
+      gi++;
+    }
+  }
+  $("vt").innerHTML=h;
+}
+function renderStage2(){
+  // VA 下拉
+  $("vasel").innerHTML=VAS.map(v=>'<option value="'+v.va+'">'+esc(v.label+" — "+v.note)+'</option>').join("");
+  $("vasel").value=state.va;
+  const vv=VAS.find(x=>x.va===state.va);
+  const w=walk(state.va);
+  $("vaaddr").textContent=state.va+(vv?("（"+vv.note+"）"):"");
+  $("s2hdr").innerHTML = w.pa ? ('VA '+esc(w.va)+' → <b>PA '+esc(w.pa)+'</b>')
+    : ('VA '+esc(w.va)+' → <b style="color:#ff8fae">'+esc(w.fault||"无法翻译")+'</b>');
+  let h='<div class="s2c h">层级</div><div class="s2c h">索引</div><div class="s2c h">描述符</div><div class="s2c h">类型</div><div class="s2c h">PA / 下一级</div>';
+  w.rows.forEach(r=>{
+    let type="invalid", extra="—", cls="bad";
+    if(r.d){
+      if(r.d.type==="table"){ type="table"; extra="→ "+r.d.next; cls=""; }
+      else if(r.d.type==="block"){ type="block"; extra=r.d.pa; cls="ok"; }
+      else if(r.d.type==="page"){ type="page"; extra=r.d.pa; cls="ok"; }
+      else { type="invalid"; extra="故障"; cls="bad"; }
+    }
+    h+='<div class="s2c dim">'+r.lvl+'</div>'
+      +'<div class="s2c dim">'+hexn(r.idx)+'</div>'
+      +'<div class="s2c">'+esc(r.d&&r.d.h?r.d.h:"—")+'</div>'
+      +'<div class="s2c">'+esc(type)+'</div>'
+      +'<div class="s2c '+cls+'">'+esc(extra)+'</div>';
+  });
+  $("s2tbl").innerHTML=h;
+}
+function hexn(i){ return "0x"+i.toString(16).padStart(3,"0"); }
+function renderDesc(){
+  const s=STEPS[idx];
+  $("dloc").textContent=s.loc?("位置："+s.loc):"";
+  $("dcode").textContent=s.code;
+  $("ddesc").textContent=s.d||"";
+  const w=s.w||{}; let out=[];
+  if(w.regs) for(const k in w.regs) out.push("写 <b>"+esc(LBL[k]||k)+"</b> = "+esc(w.regs[k]));
+  if(w.td) for(const k in w.td) out.push("写 <b>"+esc(k)+"</b> = "+esc(w.td[k].h||"—"));
+  if(s.to) for(const k in s.to) if(k!=="pc") out.push("转 <b>"+esc(k)+"</b> = "+esc(s.to[k]));
+  $("writes").innerHTML=out.length?out.map(x=>"<div>"+x+"</div>").join(""):'<div style="color:var(--dimmer)">（本步无寄存器写入）</div>';
+}
+const LBL={mmfr0:"ID_AA64MMFR0",vttbr:"VTTBR_EL2",mair:"MAIR_EL1",tcr:"TCR_EL1",ttbr0:"TTBR0_EL1",sctlr:"SCTLR_EL1",esr:"ESR_EL1",far:"FAR_EL1",elr:"ELR_EL1",par:"PAR_EL1",scr_el3:"SCR_EL3",hcr_el2:"HCR_EL2",vbar_el1:"VBAR_EL1",spsr_el3:"SPSR_EL3",elr_el3:"ELR_EL3",testA:"test_page_a PA",testB:"test_page_b PA",probe:"g_probe 读",read1:"VA→值",vaWrite:"VA 写入",symRead:"符号读回",afterPte:"未TLBI读",afterTlbi:"TLBI 后读",bbm:"BBM 读",perm:"权限故障数",trans:"翻译故障数"};
+function renderEvent(){
+  const e=state.event;
+  if(!e){ $("event").innerHTML='<div style="color:var(--dimmer)">本步无异常 / AT / TLB 事件。</div>'; return; }
+  const cls=e.kind==="exc"?"exc":e.kind==="at"?"at":e.kind==="tlb"?"tlb":"ok";
+  $("event").innerHTML='<div class="evtitle '+cls+'">'+esc(e.title)+'</div>'+e.lines.map(l=>'<div class="evline">'+esc(l)+'</div>').join("");
+}
+const TAGCLS={"REG":"c-reg","VAL":"c-info","PTE":"c-PTE","MMU":"c-MMU","EXC":"c-EXC","AT":"c-AT","TLB":"c-TLB","EL1":"c-el1","INFO":"c-info","WARN":"c-warn","OK":"c-ok"};
+function renderConsole(){
+  const c=$("console"); let h="";
+  for(let i=0;i<=idx;i++){
+    for(const lg of (STEPS[i].logs||[])){
+      if(lg===""){ h+='<div class="cl">&nbsp;</div>'; continue; }
+      if(lg.indexOf("=====")===0){ h+='<div class="cl banner">'+esc(lg)+'</div>'; continue; }
+      const m=/^\[(\w+)\]\s?(.*)$/.exec(lg);
+      if(m) h+='<div class="cl"><span class="tag '+(TAGCLS[m[1]]||"")+'">['+m[1]+']</span>'+esc(m[2])+'</div>';
+      else h+='<div class="cl">'+esc(lg)+'</div>';
+    }
+  }
+  c.innerHTML=h; c.scrollTop=c.scrollHeight;
+}
+function renderProg(){ $("prog").textContent="步骤 "+(idx+1)+"/"+STEPS.length; }
+function render(){
+  recompute();
+  if(PCS[idx]!=null) state.pc=PCS[idx];
+  renderPhases(); renderTrace(); renderEL(); renderRegs(); renderSysregs(); renderVec(); renderStage2(); renderBitfield(); renderDesc(); renderEvent(); renderConsole(); renderProg();
+  // 异常步骤：+0x200 向量槽闪烁
+  if(state.event && state.event.kind==="exc"){
+    const cell=document.querySelector('.vcell[data-vec="0x200"]');
+    if(cell){ cell.classList.remove("hit"); void cell.offsetWidth; cell.classList.add("hit"); }
+  }
+}
+
+/* ---------- 控制 ---------- */
+function gotoIdx(i){
+  idx=Math.max(0,Math.min(STEPS.length-1,i));
+  bfCur = bfCur || "desc";
+  render();
+}
+function next(){ if(idx<STEPS.length-1) gotoIdx(idx+1); else stop(); }
+function prev(){ gotoIdx(idx-1); }
+function stop(){ playing=false; $("bplay").textContent="自动运行"; if(timer){ clearInterval(timer); timer=null; } }
+function play(){ if(playing){ stop(); return; } playing=true; $("bplay").textContent="暂停"; const sp=+$("speed").value; timer=setInterval(()=>{ if(idx>=STEPS.length-1){ stop(); } else next(); }, sp); }
+
+/* ---------- 初始化 ---------- */
+function buildStatic(){
+  // bfselect 选项
+  $("bfselect").innerHTML=BFPRIORITY.map(k=>'<option value="'+k+'">'+BFNAME[k]+'</option>').join("");
+  $("bfselect").value=bfCur;
+  $("bfselect").onchange=()=>{ bfCur=$("bfselect").value; $("bfauto").checked=false; renderBitfield(); };
+  $("bfauto").onchange=()=>renderBitfield();
+  $("phases").onclick=e=>{ const t=e.target.closest("[data-jump]"); if(t){ stop(); gotoIdx(+t.dataset.jump); } };
+  $("trace").onclick=e=>{ const t=e.target.closest("[data-jump]"); if(t){ stop(); gotoIdx(+t.dataset.jump); } };
+  $("vasel").onchange=e=>{ state.va=e.target.value; renderStage2(); };
+  $("bnext").onclick=()=>{ stop(); next(); };
+  $("bprev").onclick=()=>{ stop(); prev(); };
+  $("breset").onclick=()=>{ stop(); bfCur="desc"; $("bfselect").value=bfCur; gotoIdx(0); };
+  $("bplay").onclick=play;
+  $("speed").onchange=()=>{ if(playing){ stop(); play(); } };
+  document.addEventListener("keydown", e=>{
+    if(e.key===" "){ e.preventDefault(); play(); }
+    else if(e.key==="ArrowRight"){ e.preventDefault(); stop(); next(); }
+    else if(e.key==="ArrowLeft"){ e.preventDefault(); stop(); prev(); }
+    else if(e.key==="r"||e.key==="R"){ stop(); gotoIdx(0); }
+  });
+}
+buildStatic();
+precomputePC();
+gotoIdx(0);
+</script>
+</body>
+</html>
