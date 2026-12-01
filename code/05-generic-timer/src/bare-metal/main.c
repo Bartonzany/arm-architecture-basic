@@ -47,8 +47,9 @@
 #define GWDT_TIMEOUT_NS     20000000U  /* 默认 1GHz 下 ≈ 20ms */
 #define CNTPS_TICKS         20000UL     /* STEP4 安全物理定时器相对 tick */
 #define CNTP_TICKS          40000UL     /* STEP4 非安全物理定时器相对 tick */
-#define CNTV_TICKS          20000UL     /* STEP5 虚拟定时器相对 tick */
+#define CNTV_TICKS          200000UL    /* STEP5 虚拟定时器相对 tick（≈3.2ms） */
 #define CNTVOFF_DEMO        0x10000UL   /* §2.6 演示偏移：0x10000 tick ≈ 1.05ms */
+#define CNTV_GAP_TICKS      0x10000UL   /* STEP5 模拟“vCPU 被切走”的空档 tick（≈1.05ms） */
 #define WATCHDOG_TICKS      2000000UL   /* 事件流对照用的 CNTPS 看门狗 */
 #define EVNTI_BIT           10          /* CNTKCTL_EL1.EVNTI：计数 bit10 变化出事件 */
 #define EVNT_WAKE_ROUNDS    4
@@ -266,7 +267,7 @@ static unsigned long wfe_with_watchdog(void) {
     unsigned long t0 = read_cntpct();
     unsigned long t1;
 
-    cntps_arm_cval(t0 + WATCHDOG_TICKS);
+    cntps_arm_cval(t0 + WATCHDOG_TICKS);  // 2,000,000 tick 看门狗
     __asm__ volatile("isb");
     __asm__ volatile("wfe" : : : "memory");
     t1 = read_cntpct();
@@ -403,9 +404,10 @@ static void step3_cval_tval(void) {
     __asm__ volatile("mrs %0, cntp_cval_el0" : "=r"(cval));
     __asm__ volatile("mrs %0, cntp_tval_el0" : "=r"(tval));
     log_line("[INFO]", "写 CNTP_TVAL_EL0 = 100000");
+    log_reg("CNTPCT_EL0(写前计数)", p0);
     log_reg("CNTP_CVAL_EL0", cval);
     log_reg("CNTP_TVAL_EL0", tval);
-    log_reg("CVAL-写前计数", cval - p0);
+    log_reg("CVAL-CNTPCT_EL0", cval - p0);
     log_line("[INFO]", "CVAL≈计数+100000；读回 TVAL 递减（有符号，触发后转负）");
 
     cntp_disarm();                        /* 关掉，避免 STEP4 前误触发 */
@@ -416,7 +418,7 @@ static void step4_physical_timers(void) {
     log_step(4, "物理定时器中断（CNTPS 用 CVAL + CNTP 用 TVAL）");
 
     /* 安全物理定时器 CNTPS：CVAL 设绝对触发时间 */
-    cntps_arm_cval(read_cntpct() + CNTPS_TICKS);
+    cntps_arm_cval(read_cntpct() + CNTPS_TICKS);   /* 现在 + 20000 tick（≈320µs）后触发，INTID 29 */
     log_line("[INFO]", "安全物理定时器 CNTPS 已使能（CVAL，INTID 29）");
 
     /* 非安全物理定时器 CNTP：TVAL 设相对 X tick */
@@ -431,7 +433,7 @@ static void step4_physical_timers(void) {
 
 /* STEP 5：定时器虚拟化（§2.6） */
 static void step5_virtualization(void) {
-    unsigned long p0, p1, v0, v1;
+    unsigned long p0, p1, v0, v1, varm;
 
     log_step(5, "定时器虚拟化（CNTVOFF_EL2 + 虚拟定时器 CNTV）");
 
@@ -451,8 +453,34 @@ static void step5_virtualization(void) {
     log_line("[INFO]", "虚拟计数 = 物理计数 - CNTVOFF_EL2（差值回到 offset）");
 
     /* 用虚拟计数驱动 EL1 虚拟定时器 CNTV（INTID 27） */
-    cntv_arm_cval(read_cntvct() + CNTV_TICKS);
-    log_line("[INFO]", "虚拟定时器 CNTV 已使能（CVAL=CNTVCT+20000，INTID 27）");
+
+    /* 先模拟一次“vCPU 被切走”：忙等让墙钟（物理计数）前进一段，再把这段补进
+     * CNTVOFF_EL2，于是虚拟计数在这段“未调度时间”里几乎不前进——只算运行时间。 */
+    {
+        unsigned long p0g = read_cntpct();
+        unsigned long v0g = read_cntvct();
+        while (read_cntpct() - p0g < CNTV_GAP_TICKS) { }
+        unsigned long p1g = read_cntpct();
+        write_cntvoff(CNTVOFF_DEMO + (p1g - p0g));
+        unsigned long v1g = read_cntvct();
+        log_reg("空档:物理前进", p1g - p0g);
+        log_reg("空档:虚拟前进", v1g >= v0g ? v1g - v0g : v0g - v1g);
+        log_reg("CNTVOFF_EL2(追加后)", CNTVOFF_DEMO + (p1g - p0g));
+        log_line("[INFO]", "空档里物理计数走了 p1g-p0g tick，但 CNTVOFF 同步追加，虚拟计数几乎不动——只算运行时间");
+    }
+
+    varm = read_cntvct();
+    cntv_arm_cval(varm + CNTV_TICKS);
+    log_line("[INFO]", "虚拟定时器 CNTV 已使能（CVAL=CNTVCT+200000，INTID 27）");
+    {
+        unsigned long cc, ct;
+        __asm__ volatile("mrs %0, cntv_cval_el0" : "=r"(cc));
+        __asm__ volatile("mrs %0, cntv_ctl_el0"  : "=r"(ct));
+        log_reg("CNTV_CVAL_EL0", cc);
+        log_reg("CNTV_CTL_EL0", ct);
+        log_reg("CVAL-设时CNTVCT(tick)", cc - varm);
+    }
+    log_line("[INFO]", "CVAL = 设值时 CNTVCT + 200000；距触发约 200000 tick ≈ 3.2ms（CNTFRQ=62.5MHz）");
     wait_irq_count(3);
     log_line("[OK]", "虚拟定时器中断验证完成（INTID 27）");
 }
@@ -462,7 +490,7 @@ static void step6_external_timer(void) {
     unsigned int id;
 
     log_step(6, "外部定时器（SBSA GWDT：MMIO + SPI）");
-    id = gwdt_ctl_read(GWDT_W_IIDR);
+    id = gwdt_ctl_read(GWDT_W_IIDR);  //  0x0F001000 + 0xFCC = 0x0F001FCC
     log_reg("GWDT_W_IIDR", id);
 
     /* WOR 以 GWDT 的 clock-frequency（默认 1GHz）计时：20,000,000 ≈ 20ms */

@@ -49,14 +49,14 @@ if(ctx){
   ok(snap[2] && snap[2].cntp_cval !== null, "phase2 CVAL filled");
   ok(snap[3] && snap[3].irq_count === 2, "phase3 two physical IRQs: " + (snap[3]&&snap[3].irq_count));
   ok(snap[3] && snap[3].cntps_ctl === 0 && snap[3].cntp_ctl === 0, "phase3 timers disabled");
-  ok(snap[4] && snap[4].cntvoff === 0x10000, "phase4 CNTVOFF=0x10000");
+  ok(snap[4] && snap[4].cntvoff === 0x20000, "phase4 CNTVOFF=0x20000（含模拟空档追加）");
   ok(snap[4] && snap[4].irq_count === 3 && snap[4].cntv_ctl === 0, "phase4 virtual IRQ handled");
   ok(snap[5] && snap[5].gwdt_iidr === 0x1043b, "phase5 GWDT id");
   ok(snap[5] && snap[5].irq_count === 4 && snap[5].gwdt_wcs === 0, "phase5 GWDT IRQ handled");
   ok(snap[6] && snap[6].evt_wakes === 4, "phase6 event wakes: " + (snap[6]&&snap[6].evt_wakes));
   ok(snap[6] && snap[6].cntkctl === 0, "phase6 CNTKCTL restored");
 
-  ok(st.cntvoff === 0x10000, "final CNTVOFF: " + st.cntvoff);
+  ok(st.cntvoff === 0x20000, "final CNTVOFF: " + st.cntvoff);
   ok(st.evt_wakes === 4, "final event wakes: " + st.evt_wakes);
   ok(st.irq_count >= 5, "final IRQ count: " + st.irq_count);
   ok(st.cntps_ctl === 0 && st.cntp_ctl === 0 && st.cntv_ctl === 0 && st.gwdt_wcs === 0, "all timers disabled");

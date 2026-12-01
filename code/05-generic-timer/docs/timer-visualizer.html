@@ -219,7 +219,7 @@ kbd{background:#21262d; border:1px solid var(--border); border-bottom-width:2px;
     <div class="panel">
       <h3>异常级别（当前执行位置）</h3>
       <div id="elcol">
-        <div class="elrow" data-el="3"><span class="nm">EL3</span><span class="ds">Secure Monitor（全程 EL3）</span><span class="sp" id="sp3">SP_EL3</span></div>
+        <div class="elrow" data-el="3"><span class="nm">EL3</span><span class="ds">Secure Monitor（代码执行级别：EL3）</span><span class="sp" id="sp3">SP_EL3</span></div>
         <div class="elrow" data-el="2"><span class="nm">EL2</span><span class="ds">本示例未使用</span><span class="sp" id="sp2">SP_EL2</span></div>
         <div class="elrow" data-el="1"><span class="nm">EL1</span><span class="ds">本示例未使用</span><span class="sp" id="sp1">SP_EL1</span></div>
         <div class="elrow" data-el="0"><span class="nm">EL0</span><span class="ds">本示例未使用</span><span class="sp" id="sp0">SP_EL0</span></div>
@@ -360,10 +360,10 @@ S({ph:1, code:"bl log_reg/ log_line", loc:"main.c step2", desc:"打印计数与�
 
 S({ph:2, code:"bl log_step(3, 7)", loc:"main.c step3_cval_tval", desc:"STEP 3：CVAL vs TVAL——同一个定时器的两种配置方式。", logs:[L.blank(), L.step(3,7,"CVAL vs TVAL（TVAL 写值内部填 CVAL）")]});
 S({ph:2, code:"msr cntp_tval_el0, #100000", loc:"main.c step3", desc:"向 CNTP_TVAL_EL0 写 100000：表示“再过 100000 tick 触发”。硬件内部会读取当前计数并填充 CVAL。", w:{cntp_tval:100000, x0:100000}, logs:[L.ln("[INFO]","写 CNTP_TVAL_EL0 = 100000")]});
-S({ph:2, code:"mrs x0, cntp_cval_el0", loc:"main.c step3", desc:"读回 CNTP_CVAL_EL0：硬件把它填成“写 TVAL 时的计数 + 100000”，比写前计数略大一点点（指令执行期间时间仍在流逝）。", w:{cntp_cval:0x5854d, x0:0x5854d}, logs:[L.ln("[REG]","CNTP_CVAL_EL0 = 0x000000000005854d")]});
+S({ph:2, code:"mrs x0, cntp_cval_el0", loc:"main.c step3", desc:"读回 CNTP_CVAL_EL0：硬件把它填成“写 TVAL 时的计数 + 100000”，比写前计数略大一点点（指令执行期间时间仍在流逝）。", w:{cntp_cval:0x5854d, x0:0x5854d}, logs:[L.ln("[REG]","CNTPCT_EL0(写前计数) = 0x000000000003fd0e"),L.ln("[REG]","CNTP_CVAL_EL0 = 0x000000000005854d")]});
 S({ph:2, code:"mrs x1, cntp_tval_el0", loc:"main.c step3", desc:"读回 TVAL：它报告 CVAL − 当前计数，随计数递增而递减，所以读回值小于 100000。触发后它继续减到负数，是有符号的。", w:{cntp_tval:0x18487, x1:0x18487}, logs:[
   L.ln("[REG]","CNTP_TVAL_EL0 = 0x0000000000018487"),
-  L.ln("[REG]","CVAL-写前计数 = 0x000000000001883f"),
+  L.ln("[REG]","CVAL-CNTPCT_EL0 = 0x000000000001883f"),
   L.ln("[INFO]","CVAL≈计数+100000；读回 TVAL 递减（有符号，触发后转负）")
 ]});
 S({ph:2, code:"msr cntp_ctl_el0, xzr", loc:"main.c step3", desc:"先关掉 CNTP，避免在 STEP 4 之前误触发。", w:{cntp_ctl:0}});
@@ -392,29 +392,35 @@ S({ph:4, code:"mrs x2, cntpct_el0; mrs x3, cntvct_el0", loc:"main.c step5", desc
   L.ln("[REG]","设置后差值 = 0x000000000000fe9d"),
   L.ln("[INFO]","虚拟计数 = 物理计数 - CNTVOFF_EL2（差值回到 offset）")
 ]});
-S({ph:4, code:"msr cntv_cval_el0, cntvct+20000; msr cntv_ctl_el0, #1", loc:"main.c step5", desc:"用虚拟计数驱动 EL1 虚拟定时器 CNTV：CVAL = CNTVCT + 20000，ENABLE=1。它与物理定时器完全对称，只是比较虚拟计数。", w:{cntv_cval:0x5ac8a, cntv_ctl:1, x4:0x5ac8a}, logs:[L.ln("[INFO]","虚拟定时器 CNTV 已使能（CVAL=CNTVCT+20000，INTID 27）")]});
+S({ph:4, code:"while(read_cntpct()-p0g<0x10000){}; write_cntvoff(off+gap)", loc:"main.c step5", desc:"模拟“vCPU 被切走”：忙等让物理计数前进 0x10000 tick（墙钟在走），再把这段累加进 CNTVOFF_EL2，于是虚拟计数在这段空档几乎不前进——只算运行时间。", w:{cntpct:0x75d07, cntvct:0x55e7c, cntvoff:0x20000}, logs:[
+  L.ln("[REG]","空档:物理前进 = 0x0000000000010000"),
+  L.ln("[REG]","空档:虚拟前进 = 0x0000000000000012"),
+  L.ln("[REG]","CNTVOFF_EL2(追加后) = 0x0000000000020000"),
+  L.ln("[INFO]","空档里物理计数走了 0x10000 tick，但 CNTVOFF 同步追加，虚拟计数几乎不动——只算运行时间")
+]});
+S({ph:4, code:"msr cntv_cval_el0, cntvct+200000; msr cntv_ctl_el0, #1", loc:"main.c step5", desc:"用虚拟计数驱动 EL1 虚拟定时器 CNTV：CVAL = CNTVCT + 200000（≈3.2ms），ENABLE=1。回读可见 CVAL 已填成 CNTVCT+200000、CTL 的 ENABLE=1、ISTATUS=0（尚未到期）；CVAL−设时CNTVCT 恰为 200000 tick。", w:{cntv_cval:0x86bbc, cntv_ctl:1, x4:0x86bbc}, logs:[L.ln("[INFO]","虚拟定时器 CNTV 已使能（CVAL=CNTVCT+200000，INTID 27）"),L.ln("[REG]","CNTV_CVAL_EL0 = 0x0000000000086bbc"),L.ln("[REG]","CNTV_CTL_EL0 = 0x0000000000000001"),L.ln("[REG]","CVAL-设时CNTVCT(tick) = 0x0000000000030d40"),L.ln("[INFO]","CVAL = 设值时 CNTVCT + 200000；距触发约 200000 tick ≈ 3.2ms（CNTFRQ=62.5MHz）")]});
 S({ph:4, hw:true, code:"【硬件】CNTV 到期 → GIC 断言 FIQ 27", loc:"generic timer + GIC", desc:"CNTV 的 CVAL <= 虚拟计数，断言 INTID 27（EL1 虚拟定时器 PPI），以 FIQ 送入 EL3。", w:{active:27, cntv_ctl:5, irq_count:3}, ev:{kind:"fiq", vec:0x300, irq:27, cause:"CNTV 到期（INTID 27）"}});
 S({ph:4, code:"b fiq_handler → fiq_handler_c()（INTID 27）", loc:"vector_table.S / main.c fiq_handler_c", desc:"读 IAR=27，打印并禁用 CNTV，写 EOIR。", w:{cntv_ctl:0, active:null}, logs:[L.ln("[FIQ]","Received INTID 27 (EL1 Virtual Timer)")]});
 S({ph:4, code:"bl log_line(\"[OK]\", ...)", loc:"main.c step5", desc:"虚拟定时器中断验证完成。", logs:[L.ln("[OK]","虚拟定时器中断验证完成（INTID 27）")]});
 
 S({ph:5, code:"bl log_step(6, 7)", loc:"main.c step6_external_timer", desc:"STEP 6：外部定时器——SBSA GWDT（外部 MMIO 看门狗/定时器），通过控制帧编程、以 SPI 中断投递。", logs:[L.blank(), L.step(6,7,"外部定时器（SBSA GWDT：MMIO + SPI）")]});
-S({ph:5, code:"ldr w0, [0x0f001fcc]", loc:"main.c gwdt_ctl_read(GWDT_W_IIDR)", desc:"读 GWDT 控制帧的接口 ID 寄存器：0x1043b 是 SBSA GWDT 的标识，说明这个外部 MMIO 定时器存在。", w:{gwdt_iidr:0x1043b, x0:0x1043b}, logs:[L.ln("[REG]","GWDT_W_IIDR = 0x000000000001043b")]});
-S({ph:5, code:"str 20000000, [0x0f001008]; str 0, [0x0f00100c]", loc:"main.c step6（WOR/WORU）", desc:"写 WOR=20,000,000（默认 1GHz 下约 20ms 超时），WORU=0。GWDT 用控制帧的 WOR 决定超时时间。", w:{gwdt_wor:20000000, x1:20000000}});
-S({ph:5, code:"str 1, [0x0f001000]", loc:"main.c step6（WCS=1）", desc:"写 WCS.EN=1 启动 GWDT。到期后先置 WS0 并把中断线拉高（SPI 10 → INTID 42）。", w:{gwdt_wcs:1}, logs:[L.ln("[INFO]","GWDT 已使能（control 0x0f001000 / refresh 0x0f000000，SPI 10 -> INTID 42）")]});
+S({ph:5, code:"mov x7, #0x1fcc; movk x7, #0xf00, lsl #16; ldr w0, [x7]", loc:"main.c gwdt_ctl_read(GWDT_W_IIDR) → 反汇编", desc:"GWDT 控制帧基址 0x0F001000，W_IIDR 偏移 0xFCC → 地址 0x0F001FCC。编译器先把地址装进 x7（mov+movk），再 ldr w0,[x7]；AArch64 的 ldr 不能直接带 64 位立即地址。读到 0x1043b。", w:{x7:0x0F001FCC, x0:0x1043b, gwdt_iidr:0x1043b}, logs:[L.ln("[REG]","GWDT_W_IIDR = 0x000000000001043b")]});
+S({ph:5, code:"sub x2, x7, #0xfc4; mov w4, #0x2d00; movk w4, #0x131, lsl #16; str w4, [x2]; str wzr, [x2, #4]", loc:"main.c step6（GWDT_WOR/WORU）→ 反汇编", desc:"x2 = 0x0F001FCC − 0xFC4 = 0x0F001008（GWDT_WOR）；w4 = 0x01312D00 = 20,000,000，写入 WOR，再写 WORU=0。默认 1GHz 下约 20ms。", w:{x2:0x0F001008, x4:20000000, gwdt_wor:20000000}});
+S({ph:5, code:"mov w3, #1; stur w3, [x2, #-8]", loc:"main.c step6（GWDT_WCS=1）→ 反汇编", desc:"x2 − 8 = 0x0F001000（GWDT_WCS）；写入 EN=1 启动 GWDT。到期后先置 WS0 并把中断线拉高（SPI 10 → INTID 42）。", w:{x3:1, gwdt_wcs:1}, logs:[L.ln("[INFO]","GWDT 已使能（control 0x0f001000 / refresh 0x0f000000，SPI 10 -> INTID 42）")]});
 S({ph:5, hw:true, code:"【硬件】GWDT 到期 → SPI 10 → INTID 42", loc:"GWDT（外部 MMIO）", desc:"外部定时器到期，GIC 以共享外设中断 SPI 10（INTID 42）送入 EL3。注意它不在 PPI 范围，GIC 使能用的是 GICD_ISENABLER1。", w:{active:42, irq_count:4}, ev:{kind:"fiq", vec:0x300, irq:42, cause:"GWDT 到期（INTID 42，SPI）"}});
 S({ph:5, code:"b fiq_handler → fiq_handler_c()（INTID 42）", loc:"vector_table.S / main.c fiq_handler_c", desc:"读 IAR=42，写 WCS=0 清 ENABLE、撤销 WS0 电平中断，写 EOIR。", w:{gwdt_wcs:0, active:null}, logs:[L.ln("[FIQ]","Received INTID 42 (SBSA GWDT External Timer)")]});
 S({ph:5, code:"bl log_line(\"[OK]\", ...)", loc:"main.c step6", desc:"外部定时器中断验证完成。", logs:[L.ln("[OK]","外部定时器中断验证完成（INTID 42）")]});
 
 S({ph:6, code:"bl log_step(7, 7)", loc:"main.c step7_event_stream", desc:"STEP 7：事件流——先关事件流、用 CNTPS 看门狗兜底，再开事件流看 WFE 被谁唤醒。", logs:[L.blank(), L.step(7,7,"事件流（CNTKCTL_EL1.EVNTEN + WFE 唤醒）")]});
 S({ph:6, code:"mrs x0, cntkctl_el1; msr cntkctl_el1, xzr", loc:"main.c step7", desc:"保存原 CNTKCTL_EL1 并关闭事件流（EVNTEN=0）。", w:{cntkctl:0, wd_hits:0}});
-S({ph:6, hw:true, code:"wfe（事件流关闭，靠 CNTPS 看门狗唤醒）", loc:"main.c wfe_with_watchdog", desc:"WFE 没有事件可等，只能睡到 CNTPS 看门狗（约 2,000,000 tick）到期，FIQ 29 把它叫醒。", w:{active:29, cntps_ctl:1, wd_hits:1, irq_count:5, wfe_mode:2, wfe_delta:2013226}, ev:{kind:"fiq", vec:0x300, irq:29, cause:"WFE 看门狗（CNTPS）"}});
+S({ph:6, hw:true, code:"wfe（事件流关闭，靠 CNTPS 看门狗唤醒）", loc:"main.c wfe_with_watchdog", desc:"WFE 没有事件可等，只能睡到 CNTPS 看门狗（WATCHDOG_TICKS=2,000,000 tick，62.5MHz 下≈32ms）到期，FIQ 29 把它叫醒；实测 2,013,226 略大，是因为还包含 FIQ 入口、handler 的串口打印和 eret 返回。", w:{active:29, cntps_ctl:1, wd_hits:1, irq_count:5, wfe_mode:2, wfe_delta:2013226}, ev:{kind:"fiq", vec:0x300, irq:29, cause:"WFE 看门狗（CNTPS）"}});
 S({ph:6, code:"b fiq_handler → fiq_handler_c()（INTID 29 看门狗）", loc:"main.c fiq_handler_c", desc:"看门狗 FIQ：禁用 CNTPS、计一次看门狗命中。", w:{cntps_ctl:0, active:null}, logs:[L.ln("[FIQ]","Received INTID 29 (Secure Physical Timer)")]});
 S({ph:6, code:"bl log_line(\"[EVT]\", ...)", loc:"main.c step7", desc:"事件流关闭时，WFE 只能靠看门狗唤醒——间隔约 2,013,226 tick。", logs:[L.ln("[EVT]","事件流关闭：WFE 靠看门狗唤醒，间隔 = 2013226 tick，INTID29 次数 = 1")]});
-S({ph:6, code:"msr cntkctl_el1, #(1<<2)|(10<<4)", loc:"main.c event_stream_set", desc:"打开事件流：EVNTEN(bit2)=1，EVNTI(bit7:4)=10，EVNTDIR(bit3)=0。计数 bit10 变化时产生事件，理论间隔 2^10=1024 tick。", w:{cntkctl:0xa4, x0:0xa4}, logs:[
+S({ph:6, code:"msr cntkctl_el1, #(1<<2)|(10<<4)", loc:"main.c event_stream_set", desc:"打开事件流：EVNTEN(bit2)=1，EVNTI(bit7:4)=10，EVNTDIR(bit3)=0。EVNTI=10 选中 bit10；EVNTDIR=0 只取 0→1 跳变，所以事件间隔是 2^11=2048 tick（若两种跳变都算才是 2^10=1024）。", w:{cntkctl:0xa4, x0:0xa4}, logs:[
   L.ln("[REG]","CNTKCTL_EL1 = 0x00000000000000a4"),
   L.ln("[INFO]","EVNTEN=1，EVNTI=10：计数 bit10 变化时产生事件")
 ]});
-S({ph:6, hw:true, code:"wfe（事件流开启）→ 事件流唤醒 #1", loc:"CNTKCTL 事件流 + WFE", desc:"WFE 被事件流自行唤醒，远早于 2,000,000 tick 看门狗，且没有 INTID 29。QEMU TCG 用虚拟时钟近似调度，实测间隔与理论 1024 有偏差。", w:{wfe_mode:1, wfe_delta:2885, evt_wakes:1, x1:2885}, logs:[L.ln("[EVT]","事件流开启：WFE 唤醒 #1，间隔 = 2885 tick（事件流）")]});
+S({ph:6, hw:true, code:"wfe（事件流开启）→ 事件流唤醒 #1", loc:"CNTKCTL 事件流 + WFE", desc:"WFE 被事件流自行唤醒，远早于 2,000,000 tick 看门狗，且没有 INTID 29。QEMU TCG 用虚拟时钟近似调度，实测间隔与理论 2048 有偏差。", w:{wfe_mode:1, wfe_delta:2885, evt_wakes:1, x1:2885}, logs:[L.ln("[EVT]","事件流开启：WFE 唤醒 #1，间隔 = 2885 tick（事件流）")]});
 S({ph:6, hw:true, code:"wfe → 事件流唤醒 #2", loc:"CNTKCTL 事件流 + WFE", desc:"第 2 次 WFE 同样被事件流唤醒。", w:{wfe_mode:1, wfe_delta:337, evt_wakes:2, x1:337}, logs:[L.ln("[EVT]","事件流开启：WFE 唤醒 #2，间隔 = 337 tick（事件流）")]});
 S({ph:6, hw:true, code:"wfe → 事件流唤醒 #3", loc:"CNTKCTL 事件流 + WFE", desc:"第 3 次 WFE 同样被事件流唤醒。", w:{wfe_mode:1, wfe_delta:714, evt_wakes:3, x1:714}, logs:[L.ln("[EVT]","事件流开启：WFE 唤醒 #3，间隔 = 714 tick（事件流）")]});
 S({ph:6, hw:true, code:"wfe → 事件流唤醒 #4", loc:"CNTKCTL 事件流 + WFE", desc:"第 4 次 WFE 同样被事件流唤醒；4 次都没有看门狗 FIQ 参与。", w:{wfe_mode:1, wfe_delta:304, evt_wakes:4, x1:304}, logs:[L.ln("[EVT]","事件流开启：WFE 唤醒 #4，间隔 = 304 tick（事件流）")]});
@@ -503,7 +509,21 @@ BF.cntkctl   = {name:"CNTKCTL_EL1", row:CNTKCTL_ROW, note:"事件流：EVNTEN �
 BF.scr_el3   = {name:"SCR_EL3", row:SCR_ROW, note:"FIQ=1 把 Group0 中断路由到 EL3；ST=1 允许 S.EL1 访问 CNTPS。"};
 BF.gicc_ctlr = {name:"GICC_CTLR", row:GICC_ROW, note:"FIQEn=1 让 Group0 中断以 FIQ 发信号。"};
 BF.gwdt_wcs  = {name:"GWDT_WCS", row:GWDT_ROW, note:"外部 GWDT 控制/状态：EN 使能，WS0/WS1 两级超时。"};
-const BFPRIORITY = ["cntkctl","cntps_ctl","cntp_ctl","cntv_ctl","scr_el3","gicc_ctlr","gwdt_wcs"];
+BF.cntps_cval = {name:"CNTPS_CVAL_EL1", row:[F(63,0,"CVAL",{d:"绝对比较值：物理计数 ≥ CVAL 时触发"})], note:"安全物理定时器的比较值（64 位）。"};
+BF.cntp_cval  = {name:"CNTP_CVAL_EL0",  row:[F(63,0,"CVAL",{d:"绝对比较值：物理计数 ≥ CVAL 时触发"})], note:"非安全 EL1 物理定时器的比较值（64 位）。"};
+BF.cntv_cval  = {name:"CNTV_CVAL_EL0",  row:[F(63,0,"CVAL",{d:"绝对比较值：虚拟计数 ≥ CVAL 时触发"})], note:"EL1 虚拟定时器的比较值（64 位）。"};
+BF.cntfrq     = {name:"CNTFRQ_EL0",     row:[F(31,0,"FREQ",{d:"系统计数频率（Hz），由固件写入"})], note:"系统计数器频率，决定 tick→时间的换算。"};
+BF.cntpct     = {name:"CNTPCT_EL0",     row:[F(63,0,"CNTPCT",{d:"物理计数（只读，随时间递增）"})], note:"系统物理计数器当前值。"};
+BF.cntvct     = {name:"CNTVCT_EL0",     row:[F(63,0,"CNTVCT",{d:"虚拟计数 = CNTPCT − CNTVOFF_EL2"})], note:"系统虚拟计数器当前值。"};
+BF.cntvoff    = {name:"CNTVOFF_EL2",    row:[F(63,0,"VOFF",{d:"虚拟计数偏移：CNTVCT = CNTPCT − VOFF"})], note:"hypervisor 用它隐藏 vCPU 未被调度的时间。"};
+BF.vbar_el3   = {name:"VBAR_EL3",       row:[F(63,11,"VBAR",{d:"向量表基址（2KB 对齐）"}),F(10,0,"RES0",{res:1})], note:"EL3 异常向量表基址，低 11 位 RES0。"};
+BF.gicc_pmr   = {name:"GICC_PMR",       row:[F(31,8,"RES0",{res:1}),F(7,0,"Priority",{d:"优先级掩码：数值越小优先级越高，低于它的中断被屏蔽"})], note:"CPU 接口优先级掩码。"};
+BF.gwdt_wor   = {name:"GWDT_WOR",       row:[F(31,0,"WO",{d:"看门狗偏移/超时值（写入后用于计时）"})], note:"外部 GWDT 的偏移寄存器。"};
+BF.gwdt_iidr  = {name:"GWDT_W_IIDR",    row:[F(31,0,"IIDR",{d:"组件 ID（只读）"})], note:"GWDT 组件标识（只读）。"};
+const BFPRIORITY = ["cntkctl","cntps_ctl","cntp_ctl","cntv_ctl","scr_el3","gicc_ctlr","gwdt_wcs",
+  "cntvoff","gicc_pmr","gwdt_wor","vbar_el3","cntfrq","cntps_cval","cntp_cval","cntv_cval"];
+const BFMENU = ["cntps_ctl","cntp_ctl","cntv_ctl","cntps_cval","cntp_cval","cntv_cval",
+  "cntkctl","cntfrq","cntpct","cntvct","cntvoff","scr_el3","vbar_el3","gicc_ctlr","gicc_pmr","gwdt_wcs","gwdt_wor","gwdt_iidr"];
 
 let bfCur = "cntps_ctl", bfPre = null, bfChg = [];
 
@@ -661,7 +681,7 @@ function buildStatic(){
 
   const bs = $("bfselect");
   h = "";
-  for(const k of BFPRIORITY) h += '<option value="'+k+'">'+BF[k].name+"</option>";
+  for(const k of BFMENU) h += '<option value="'+k+'">'+BF[k].name+"</option>";
   bs.innerHTML = h;
   bs.value = bfCur;
   bs.addEventListener("change", ()=>{

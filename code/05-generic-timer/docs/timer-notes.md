@@ -87,6 +87,8 @@ static unsigned long read_cntpct(void) {
 }
 ```
 
+> **为什么 `MRS` 前要插 `ISB`？** `ISB` 是指令同步屏障，不是 `DMB/DSB` 那种内存屏障。架构允许 `CNTPCT_EL0` 的读取被**推测执行**：如果代码需要“先观察到某个内存事件、再读时间戳”，没有 `ISB` 时计数器可能在事件被看到之前就被读走，时间戳会偏早。本例里它同时保证两次相邻读不会被硬件重排/合并，第二次读数必然更大。`volatile` 和 `"memory"` clobber 只约束**编译器**，约束不了 CPU 的乱序/推测；`ISB` 才是对硬件的顺序保证。Armv8.6+ 可用自同步的 `CNTPCTSS_EL0` 省掉这一步。
+
 ### 结果
 
 ```text
@@ -123,7 +125,7 @@ msr scr_el3, x2
 
 ### 为什么
 
-`SCR_EL3.ST=1` 是 §2.3「EL3 物理定时器可被 `SCR_EL3.ST` 捕获」的配置面；本例没有真的降到 S.EL1 去触发捕获，所以只验证了「配置 + 在 EL3 直接访问」。至于 `CNTKCTL_EL1` 控制 EL0 访问 EL1 定时器，本例没有 EL0 代码，属概念。
+`SCR_EL3.ST=1` 是 §2.3「EL3 物理定时器可被 `SCR_EL3.ST` 捕获」的配置面；本例没有真的降到 S.EL1 去触发捕获，所以只验证了「配置 + 在 EL3 直接访问」。另外，**「全程 EL3」指的是代码执行级别**：`CNTP`/`CNTV` 是 EL1 的定时器通道，本例只是由 EL3 代为编程（高 EL 可访问低 EL 的系统寄存器），并不意味着这两个定时器属于 EL3。至于 `CNTKCTL_EL1` 控制 EL0 访问 EL1 定时器，本例没有 EL0 代码，属概念。
 
 ---
 
@@ -142,21 +144,23 @@ p0 = read_cntpct();
 __asm__ volatile("msr cntp_tval_el0, %0" : : "r"(100000UL));
 __asm__ volatile("mrs %0, cntp_cval_el0" : "=r"(cval));
 __asm__ volatile("mrs %0, cntp_tval_el0" : "=r"(tval));
-log_reg("CVAL-写前计数", cval - p0);
+log_reg("CNTPCT_EL0(写前计数)", p0);
+log_reg("CVAL-CNTPCT_EL0", cval - p0);
 ```
 
 ### 结果
 
 ```text
 [INFO]  写 CNTP_TVAL_EL0 = 100000
+[REG]   CNTPCT_EL0(写前计数) = 0x000000000003fd0e
 [REG]   CNTP_CVAL_EL0 = 0x000000000005854d
 [REG]   CNTP_TVAL_EL0 = 0x0000000000018487
-[REG]   CVAL-写前计数 = 0x000000000001883f
+[REG]   CVAL-CNTPCT_EL0 = 0x000000000001883f
 ```
 
 ### 为什么
 
-`CVAL - 写前计数 = 0x1883f = 100,415`，略大于写入的 100000，多出的 415 是「写 TVAL → 读 CVAL」之间计数又走了几 tick，印证 §2.4「CVAL 大约等于系统计数 + 写值，之所以是大约，是因为指令执行期间时间仍在流逝」。
+`CVAL - CNTPCT_EL0 = 0x1883f = 100,415`，略大于写入的 100000，多出的 415 是「写 TVAL → 读 CVAL」之间计数又走了几 tick，印证 §2.4「CVAL 大约等于系统计数 + 写值，之所以是大约，是因为指令执行期间时间仍在流逝」。
 
 读回的 `TVAL = 0x18487 = 99,463`，比 100000 小，说明 TVAL 报告的是 `CVAL − 当前计数`、随计数递增而递减；触发后它会继续减到负数，故是**有符号**的，软件据此判断「定时器在多久之前触发的」。
 
@@ -208,6 +212,34 @@ case INTID_SECURE_PHYS:
 
 `INTID 29/30` 正是 SBSA 定义的安全/非安全物理定时器 PPI；读 IAR/写 EOIR 是 GIC 的中断确认/结束流程；handler 里把 `CTL` 清 0 就是 §2.5 说的「清 ENABLE 清除电平敏感中断」，否则定时器条件一直满足、中断会反复触发。
 
+`wait_irq_count(2)` 本身**不会**调用 `fiq_handler`，它只是 `while (g_flag < 2)` 自旋。真正的跳转是硬件 FIQ 异常，路径是：
+
+```text
+CNTPS/CNTP 到期
+  → GIC 断言 Group0 中断（FIQEn=1）
+  → SCR_EL3.FIQ=1 把 FIQ 路由到 EL3
+  → CPU 硬件：SPSR_EL3/ELR_EL3 保存现场，屏蔽 DAIF
+  → PC = VBAR_EL3 + 0x300（当前 EL+SP_ELx 的 FIQ 槽）
+  → vector_table.S +0x300: b fiq_handler
+  → fiq_handler: save_all; bl fiq_handler_c; restore_all; eret
+  → fiq_handler_c: 读 IAR、禁用定时器、写 EOIR、g_flag++
+  → eret 用 ELR_EL3 回到被打断的 while 循环
+```
+
+`fiq_handler_c` 里 `g_flag++`，`eret` 回到被打断的 `while` 循环后再次判断，第二次中断处理完就退出。前提是前面的 `daifclr #7` 已把 PSTATE.F 打开，否则 FIQ 只会挂起、不会送达。
+
+具体到本构建的地址（`aarch64-linux-gnu-objdump -d kernel.elf`）：
+
+```text
+VBAR_EL3 = 0x40000800                         // boot.S: ldr x19,=vector_table; msr vbar_el3,x19
++0x000/0x080/0x100/0x180                       // 当前 EL + SP_EL0：同步/IRQ/FIQ/SError
++0x200/0x280/0x300/0x380                       // 当前 EL + SP_ELx：同步/IRQ/FIQ/SError
+0x40000B00: b 40001000 <fiq_handler>           // +0x300 槽（ventry fiq_handler 展开）
+0x4000102C: bl 400014C0 <fiq_handler_c>        // fiq_handler 里调用 C 处理函数
+```
+
+`ventry` 宏就是 `b \label; .balign 0x80`，所以 +0x300 槽里是一条 `b fiq_handler`。EL3 使用 SP_EL3（SPSel=1），FIQ 属于“当前 EL + SP_ELx”组（+0x200）里的第三项（FIQ=+0x100），合计 +0x300——这个偏移由硬件按“异常类型 + SP 选择”加到 `VBAR_EL3` 上；C 代码里看不到，但向量表里那条 `b fiq_handler` 就是实际的跳转指令。
+
 ---
 
 ## 六、定时器虚拟化（§2.6）—— 已验证
@@ -232,7 +264,13 @@ write_cntvoff(CNTVOFF_DEMO);          // 0x10000，内部含 isb
 p1 = read_cntpct(); v1 = read_cntvct();
 // 打印 CNTPCT/CNTVCT 以及 p1 - v1
 
-cntv_arm_cval(read_cntvct() + CNTV_TICKS);   // 用虚拟计数设 CNTV_CVAL_EL0
+// 模拟“vCPU 被切走”：忙等让物理计数前进 CNTV_GAP_TICKS，再把这段补进 CNTVOFF
+while (read_cntpct() - p0g < CNTV_GAP_TICKS) { }
+write_cntvoff(CNTVOFF_DEMO + (p1g - p0g));
+
+varm = read_cntvct();
+cntv_arm_cval(varm + CNTV_TICKS);            // CNTV_CVAL_EL0 = CNTVCT + 200000
+// 回读并打印 CNTV_CVAL_EL0 / CNTV_CTL_EL0 / (CVAL − varm = 200000 tick)
 wait_irq_count(3);
 ```
 
@@ -247,6 +285,15 @@ wait_irq_count(3);
 [REG]   设置后 CNTVCT = 0x0000000000055e6a
 [REG]   设置后差值 = 0x000000000000fe9d
 [INFO]  虚拟计数 = 物理计数 - CNTVOFF_EL2（差值回到 offset）
+[REG]   空档:物理前进 = 0x0000000000010000
+[REG]   空档:虚拟前进 = 0x0000000000000012
+[REG]   CNTVOFF_EL2(追加后) = 0x0000000000020000
+[INFO]  空档里物理计数走了 0x10000 tick，但 CNTVOFF 同步追加，虚拟计数几乎不动——只算运行时间
+[INFO]  虚拟定时器 CNTV 已使能（CVAL=CNTVCT+200000，INTID 27）
+[REG]   CNTV_CVAL_EL0 = 0x0000000000086bbc
+[REG]   CNTV_CTL_EL0 = 0x0000000000000001
+[REG]   CVAL-设时CNTVCT(tick) = 0x0000000000030d40
+[INFO]  CVAL = 设值时 CNTVCT + 200000；距触发约 200000 tick ≈ 3.2ms（CNTFRQ=62.5MHz）
 [FIQ]   Received INTID 27 (EL1 Virtual Timer)
 [OK]    虚拟定时器中断验证完成（INTID 27）
 ```
@@ -255,7 +302,19 @@ wait_irq_count(3);
 
 - **设置前**：`CNTVOFF_EL2=0`，虚拟计数=物理计数，`差值 = p0 − v0` 是一个很小的负数（`0xffff...fe82 = −382`）——因为 `v0` 比 `p0` 晚读，计数又走了几百 tick。
 - **设置后**：`差值 = p1 − v1 = 0xfe9d ≈ 0x10000`，正好扣掉了偏移。它比 0x10000 略小，是因为 `p1` 先读、`v1` 后读，`v1` 里又多走了几百 tick；两次读不可能原子。
-- **虚拟定时器**：`CNTV_CVAL_EL0` 用 `CNTVCT + 20000` 设置，到期后触发 `INTID 27`。这与物理定时器用物理计数完全对称——印证 §2.6「虚拟定时器比较的是虚拟计数」。
+- **虚拟定时器**：`CNTV_CVAL_EL0` 用 `CNTVCT + 200000`（≈3.2ms）设置，`CVAL − 设值时 CNTVCT` 恰好等于 200000 tick，到期后触发 `INTID 27`。这与物理定时器用物理计数完全对称——印证 §2.6「虚拟定时器比较的是虚拟计数」。
+
+**调度时间线怎么对上**：真实 hypervisor 会在每次 vCPU 切换时改 `CNTVOFF_EL2`——A 被切走时记下物理时间，切回时把这段"没跑"的时间累加进 A 的偏移，于是 A 的虚拟计数在空档里不前进：
+
+```text
+墙钟(ms):   0       10      20      30
+VM A:      [运行A]         [运行A]        ← 10~20 被切走，A 没运行
+VM B:              [运行B]
+
+A 的 CNTVCT：只在 [0,10] 与 [20,30] 前进；10~20 靠 CNTVOFF 累加而“冻结”。
+```
+
+本示例用"忙等 `CNTV_GAP_TICKS`(0x10000) + 把这段加进 CNTVOFF"模拟了 10~20 这一跳：物理计数前进了约 0x10000 tick（墙钟在走），虚拟计数只前进几个 tick（几乎冻结），所以 CNTV 定时器按"A 真正运行的时间"而非墙钟计时。
 
 ---
 
@@ -305,8 +364,9 @@ event_stream_set(kctl);
 ### 为什么
 
 - **关闭事件流**：WFE 没有事件可等，只能睡到 CNTPS 看门狗到期，FIQ 把它叫醒——所以间隔 ≈ 2,013,226 tick（略大于 2,000,000），且 `INTID 29` 次数 = 1。这复现了「没有事件流，WFE 可能一直睡」的场景。
+- **2,000,000 从哪来**：它是 `main.c` 的 `#define WATCHDOG_TICKS 2000000UL`，62.5MHz 下约 **32ms**。取这么大是为了让它明显晚于事件流（EVNTI=10 理论 2048 tick ≈ 32.8µs），又能保证事件流失效时演示不会卡太久。实测 2,013,226 比 2,000,000 略大，是因为 `t1` 在读之前还经历了 FIQ 入口、handler 里的串口打印和 `eret` 返回。
 - **打开事件流**：4 次 WFE 全部在远小于 2,000,000 tick 的时间内返回，且 `INTID 29` 未触发——说明唤醒源是**事件流**，不是看门狗。这就是 §2.7 的「保底闹钟」。
-- **为什么实测间隔不等于理论 1024 tick**：`EVNTI=10` 理论上对应计数 bit10 翻转，间隔 2¹⁰=1024 tick；QEMU 的 TCG 用虚拟时钟近似调度事件流，实测唤醒间隔会在数百到数千 tick 之间波动。
+- **为什么实测间隔不等于理论值**：`EVNTI=10` 选中计数 bit10，`EVNTDIR=0` 只取 0→1 这一种跳变，所以同一方向的事件间隔是 2¹¹=2048 tick（若两种跳变都算，才是 2¹⁰=1024）；QEMU 的 TCG 用虚拟时钟近似调度事件流，实测唤醒间隔会在数百到数千 tick 之间波动。
 
 ---
 
@@ -324,7 +384,7 @@ event_stream_set(kctl);
 
 ### 文段
 
-系统还可以包含额外的外部定时器：编程接口与内部定时器类似，但通过**内存映射寄存器**访问，寄存器位置由 SoC 实现者决定；外部定时器的中断通常由 GIC 以**共享外设中断（SPI）**投递。
+系统还可以包含额外的外部定时器：编程接口与内部定时器类似，但通过 **内存映射寄存器** 访问，寄存器位置由 SoC 实现者决定；外部定时器的中断通常由 GIC 以 **共享外设中断（SPI）** 投递。
 
 ### 代码
 
@@ -365,6 +425,7 @@ case INTID_GWDT:
 - 控制帧 `WOR` 决定超时：GWDT 的 `clock-frequency` 默认 1GHz，`WOR=20,000,000` 约 20ms。到期先置 `WS0` 并拉高中断线；若一直不刷新，第二个周期后置 `WS1` 并触发看门狗动作。
 - 写入 `WCS=0` 清 `EN` 并撤销 `WS0` 中断，避免电平敏感中断反复触发。
 - 该中断是 SPI：INTID 42 不属于 PPI(27/29/30)，所以 GIC 使能要走 `GICD_ISENABLER1` 的第 10 位；handler 按 INTID 分派后写 EOIR，与 PPI 流程一致。
+- **为什么只写 `WOR/WORU/WCS` 就能用？** GWDT 是自包含的外部 MMIO 计数器：`WOR/WORU` 装载超时值，`WCS.EN=1` 启动，它用自己的时钟递减，到期置 `WS0` 并拉中断；普通定时器则是把 `CVAL/TVAL` 与系统计数 `CNTPCT/CNTVCT` 比较。两者的本质区别是：普通定时器到期只产生中断/事件；**看门狗是“不刷新就复位”的两级超时**——`WS0` 是预警中断，若软件不在第二个周期内刷新（写 refresh 帧 `WRR`）或关闭，`WS1` 就会触发看门狗动作（复位/暂停等）。本例只在 `WS0` 后写 `WCS=0`，所以不会进入 `WS1`。
 
 ---
 
@@ -497,7 +558,7 @@ _stack_top = . + 0x10000;     // 64KB 栈
 3. **电平敏感中断要清条件**：handler 里把定时器 `CTL` 清 0（`cntps_disarm` 等）就是清 `ENABLE`，否则 `CVAL <= Count` 一直成立，会反复进 FIQ。
 4. **`CNTKCTL_EL1` 的事件流位布局**：`EVNTEN=bit2`、`EVNTDIR=bit3`、`EVNTI=bits[7:4]`（不是 bit0/bit1）。写成 `(1<<2)|(EVNTI<<4)`，读回应为 `0xa4`（EVNTI=10）。
 5. **`CVAL ≈ 计数 + TVAL` 只是约等**：写 TVAL 与读 CVAL 之间计数仍在走，差值是「约」而不是精确值；读回 TVAL 会略小于写入值。
-6. **事件流不是精确周期**：QEMU TCG 用虚拟时钟近似，实测唤醒间隔不稳定；验证点应放在「是否被事件流唤醒（无 INTID29）」而不是「间隔是否等于 1024」。
+6. **事件流不是精确周期**：QEMU TCG 用虚拟时钟近似，实测唤醒间隔不稳定；验证点应放在「是否被事件流唤醒（无 INTID29）」而不是「间隔是否等于 2048」。
 7. **SPI 走第二组 `ISENABLER`**：INTID ≥ 32 的 SPI（如 GWDT 的 42）用 `GICD_ISENABLER1`，不是 `GICD_ISENABLER`；同时确认它属于 Group 0。
 8. **GWDT 的 `WOR` 单位**：默认 `clock-frequency=1GHz`，代码里按纳秒写；频率不同要换算 `超时 = WOR / freq` 秒。到期后要在 handler 里写 `WCS=0` 撤销 `WS0` 电平中断，否则会反复触发。
 
@@ -505,7 +566,7 @@ _stack_top = . + 0x10000;     // 64KB 栈
 
 ## 附：完整执行输出
 
-```textID_AA64PFR0_EL1
+```text
 ========== Arm 通用定时器验证 启动 ==========
 
 CPU:              cortex-a53
@@ -527,9 +588,10 @@ Timers:           CNTPS(CVAL) + CNTP(TVAL) + CNTV(虚拟) + GWDT(外部)
 
 [STEP 3/7] CVAL vs TVAL（TVAL 写值内部填 CVAL）
 [INFO]  写 CNTP_TVAL_EL0 = 100000
+[REG]   CNTPCT_EL0(写前计数) = 0x000000000003fd0e
 [REG]   CNTP_CVAL_EL0 = 0x000000000005854d
 [REG]   CNTP_TVAL_EL0 = 0x0000000000018487
-[REG]   CVAL-写前计数 = 0x000000000001883f
+[REG]   CVAL-CNTPCT_EL0 = 0x000000000001883f
 [INFO]  CVAL≈计数+100000；读回 TVAL 递减（有符号，触发后转负）
 
 [STEP 4/7] 物理定时器中断（CNTPS 用 CVAL + CNTP 用 TVAL）
@@ -548,7 +610,15 @@ Timers:           CNTPS(CVAL) + CNTP(TVAL) + CNTV(虚拟) + GWDT(外部)
 [REG]   设置后 CNTVCT = 0x0000000000055e6a
 [REG]   设置后差值 = 0x000000000000fe9d
 [INFO]  虚拟计数 = 物理计数 - CNTVOFF_EL2（差值回到 offset）
-[INFO]  虚拟定时器 CNTV 已使能（CVAL=CNTVCT+20000，INTID 27）
+[REG]   空档:物理前进 = 0x0000000000010000
+[REG]   空档:虚拟前进 = 0x0000000000000012
+[REG]   CNTVOFF_EL2(追加后) = 0x0000000000020000
+[INFO]  空档里物理计数走了 0x10000 tick，但 CNTVOFF 同步追加，虚拟计数几乎不动——只算运行时间
+[INFO]  虚拟定时器 CNTV 已使能（CVAL=CNTVCT+200000，INTID 27）
+[REG]   CNTV_CVAL_EL0 = 0x0000000000086bbc
+[REG]   CNTV_CTL_EL0 = 0x0000000000000001
+[REG]   CVAL-设时CNTVCT(tick) = 0x0000000000030d40
+[INFO]  CVAL = 设值时 CNTVCT + 200000；距触发约 200000 tick ≈ 3.2ms（CNTFRQ=62.5MHz）
 [FIQ]   Received INTID 27 (EL1 Virtual Timer)
 [OK]    虚拟定时器中断验证完成（INTID 27）
 

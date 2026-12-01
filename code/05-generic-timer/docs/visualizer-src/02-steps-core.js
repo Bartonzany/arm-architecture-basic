@@ -32,10 +32,10 @@ S({ph:1, code:"bl log_reg/ log_line", loc:"main.c step2", desc:"打印计数与�
 
 S({ph:2, code:"bl log_step(3, 7)", loc:"main.c step3_cval_tval", desc:"STEP 3：CVAL vs TVAL——同一个定时器的两种配置方式。", logs:[L.blank(), L.step(3,7,"CVAL vs TVAL（TVAL 写值内部填 CVAL）")]});
 S({ph:2, code:"msr cntp_tval_el0, #100000", loc:"main.c step3", desc:"向 CNTP_TVAL_EL0 写 100000：表示“再过 100000 tick 触发”。硬件内部会读取当前计数并填充 CVAL。", w:{cntp_tval:100000, x0:100000}, logs:[L.ln("[INFO]","写 CNTP_TVAL_EL0 = 100000")]});
-S({ph:2, code:"mrs x0, cntp_cval_el0", loc:"main.c step3", desc:"读回 CNTP_CVAL_EL0：硬件把它填成“写 TVAL 时的计数 + 100000”，比写前计数略大一点点（指令执行期间时间仍在流逝）。", w:{cntp_cval:0x5854d, x0:0x5854d}, logs:[L.ln("[REG]","CNTP_CVAL_EL0 = 0x000000000005854d")]});
+S({ph:2, code:"mrs x0, cntp_cval_el0", loc:"main.c step3", desc:"读回 CNTP_CVAL_EL0：硬件把它填成“写 TVAL 时的计数 + 100000”，比写前计数略大一点点（指令执行期间时间仍在流逝）。", w:{cntp_cval:0x5854d, x0:0x5854d}, logs:[L.ln("[REG]","CNTPCT_EL0(写前计数) = 0x000000000003fd0e"),L.ln("[REG]","CNTP_CVAL_EL0 = 0x000000000005854d")]});
 S({ph:2, code:"mrs x1, cntp_tval_el0", loc:"main.c step3", desc:"读回 TVAL：它报告 CVAL − 当前计数，随计数递增而递减，所以读回值小于 100000。触发后它继续减到负数，是有符号的。", w:{cntp_tval:0x18487, x1:0x18487}, logs:[
   L.ln("[REG]","CNTP_TVAL_EL0 = 0x0000000000018487"),
-  L.ln("[REG]","CVAL-写前计数 = 0x000000000001883f"),
+  L.ln("[REG]","CVAL-CNTPCT_EL0 = 0x000000000001883f"),
   L.ln("[INFO]","CVAL≈计数+100000；读回 TVAL 递减（有符号，触发后转负）")
 ]});
 S({ph:2, code:"msr cntp_ctl_el0, xzr", loc:"main.c step3", desc:"先关掉 CNTP，避免在 STEP 4 之前误触发。", w:{cntp_ctl:0}});

@@ -79,7 +79,21 @@ BF.cntkctl   = {name:"CNTKCTL_EL1", row:CNTKCTL_ROW, note:"事件流：EVNTEN �
 BF.scr_el3   = {name:"SCR_EL3", row:SCR_ROW, note:"FIQ=1 把 Group0 中断路由到 EL3；ST=1 允许 S.EL1 访问 CNTPS。"};
 BF.gicc_ctlr = {name:"GICC_CTLR", row:GICC_ROW, note:"FIQEn=1 让 Group0 中断以 FIQ 发信号。"};
 BF.gwdt_wcs  = {name:"GWDT_WCS", row:GWDT_ROW, note:"外部 GWDT 控制/状态：EN 使能，WS0/WS1 两级超时。"};
-const BFPRIORITY = ["cntkctl","cntps_ctl","cntp_ctl","cntv_ctl","scr_el3","gicc_ctlr","gwdt_wcs"];
+BF.cntps_cval = {name:"CNTPS_CVAL_EL1", row:[F(63,0,"CVAL",{d:"绝对比较值：物理计数 ≥ CVAL 时触发"})], note:"安全物理定时器的比较值（64 位）。"};
+BF.cntp_cval  = {name:"CNTP_CVAL_EL0",  row:[F(63,0,"CVAL",{d:"绝对比较值：物理计数 ≥ CVAL 时触发"})], note:"非安全 EL1 物理定时器的比较值（64 位）。"};
+BF.cntv_cval  = {name:"CNTV_CVAL_EL0",  row:[F(63,0,"CVAL",{d:"绝对比较值：虚拟计数 ≥ CVAL 时触发"})], note:"EL1 虚拟定时器的比较值（64 位）。"};
+BF.cntfrq     = {name:"CNTFRQ_EL0",     row:[F(31,0,"FREQ",{d:"系统计数频率（Hz），由固件写入"})], note:"系统计数器频率，决定 tick→时间的换算。"};
+BF.cntpct     = {name:"CNTPCT_EL0",     row:[F(63,0,"CNTPCT",{d:"物理计数（只读，随时间递增）"})], note:"系统物理计数器当前值。"};
+BF.cntvct     = {name:"CNTVCT_EL0",     row:[F(63,0,"CNTVCT",{d:"虚拟计数 = CNTPCT − CNTVOFF_EL2"})], note:"系统虚拟计数器当前值。"};
+BF.cntvoff    = {name:"CNTVOFF_EL2",    row:[F(63,0,"VOFF",{d:"虚拟计数偏移：CNTVCT = CNTPCT − VOFF"})], note:"hypervisor 用它隐藏 vCPU 未被调度的时间。"};
+BF.vbar_el3   = {name:"VBAR_EL3",       row:[F(63,11,"VBAR",{d:"向量表基址（2KB 对齐）"}),F(10,0,"RES0",{res:1})], note:"EL3 异常向量表基址，低 11 位 RES0。"};
+BF.gicc_pmr   = {name:"GICC_PMR",       row:[F(31,8,"RES0",{res:1}),F(7,0,"Priority",{d:"优先级掩码：数值越小优先级越高，低于它的中断被屏蔽"})], note:"CPU 接口优先级掩码。"};
+BF.gwdt_wor   = {name:"GWDT_WOR",       row:[F(31,0,"WO",{d:"看门狗偏移/超时值（写入后用于计时）"})], note:"外部 GWDT 的偏移寄存器。"};
+BF.gwdt_iidr  = {name:"GWDT_W_IIDR",    row:[F(31,0,"IIDR",{d:"组件 ID（只读）"})], note:"GWDT 组件标识（只读）。"};
+const BFPRIORITY = ["cntkctl","cntps_ctl","cntp_ctl","cntv_ctl","scr_el3","gicc_ctlr","gwdt_wcs",
+  "cntvoff","gicc_pmr","gwdt_wor","vbar_el3","cntfrq","cntps_cval","cntp_cval","cntv_cval"];
+const BFMENU = ["cntps_ctl","cntp_ctl","cntv_ctl","cntps_cval","cntp_cval","cntv_cval",
+  "cntkctl","cntfrq","cntpct","cntvct","cntvoff","scr_el3","vbar_el3","gicc_ctlr","gicc_pmr","gwdt_wcs","gwdt_wor","gwdt_iidr"];
 
 let bfCur = "cntps_ctl", bfPre = null, bfChg = [];
 
@@ -237,7 +251,7 @@ function buildStatic(){
 
   const bs = $("bfselect");
   h = "";
-  for(const k of BFPRIORITY) h += '<option value="'+k+'">'+BF[k].name+"</option>";
+  for(const k of BFMENU) h += '<option value="'+k+'">'+BF[k].name+"</option>";
   bs.innerHTML = h;
   bs.value = bfCur;
   bs.addEventListener("change", ()=>{
