@@ -1,6 +1,6 @@
 # AArch64 内存管理（MMU）—— 概念、实现与结果印证
 
-本文档按《AArch64 内存管理（中文精读版）》章节组织，把**文段内容**、**代码实现**、**执行结果**、**因果解释**串在一起。全部代码是一个 EL1 裸机示例：复位进入 EL3 后 `ERET` 到非安全 EL1，在 EL1 建页表、开 MMU，并验证 stage 1 翻译的主要机制。
+本文档按《AArch64 内存管理（中文精读版）》章节组织，把**文段内容**、**代码实现**、**执行结果**、**因果解释**串在一起。全部代码是一个 EL1 裸机示例：复位进入 EL3 后 `ERET` 到非安全 EL1，在 EL1 建页表、开 MMU，并验证 stage 1 翻译的主要机制。各章的「结果」只摘录与该章相关的输出行，完整执行顺序见文末附录。
 
 | 章节 | 机制 | 状态 |
 |---|---|---|
@@ -46,7 +46,7 @@ make -C src/bare-metal run
 
 ### 文段
 
-软件只使用**虚拟地址（VA）**，MMU 把它翻译成**物理地址（PA）**。翻译关系放在内存里的**翻译表（页表）**中；MMU 先查 **TLB**（翻译缓存），miss 时由**表遍历单元**按 TTBR 基址和 VA 各级索引自动走表。每一级表项要么指向下一级表，要么直接给出块/页的物理地址；VA 的低位是块内偏移，翻译时原样保留。
+软件只使用**虚拟地址（VA）**，MMU 把它翻译成**物理地址（PA）**。翻译关系放在内存里的 **翻译表（页表）** 中；MMU 先查 **TLB**（翻译缓存），miss 时由**表遍历单元**按 TTBR 基址和 VA 各级索引自动走表。每一级表项要么指向下一级表，要么直接给出块/页的物理地址；VA 的低位是块内偏移，翻译时原样保留。
 
 ### 代码
 
@@ -65,20 +65,51 @@ l3_test[0] = page_rw((unsigned long)test_page_a);
 l3_ro[0]   = page_ro((unsigned long)ro_page);
 ```
 
+页表的对应关系可以画成下面这棵树（L0/L1/L2/L3 是**翻译表级别**，不是 CPU cache）：
+
+```mermaid
+graph TD
+  TTBR["TTBR0_EL1 = l0 基址"] --> L0["L0 表 (4KB)"]
+  L0 -->|"l0[0] = l1 (table)"| L1["L1 表 (4KB)"]
+  L1 -->|"l1[0] = l2_0 (table)<br/>VA[38:30]=0<br/>0x0000_0000–0x3FFF_FFFF"| L2_0["L2_0 表 (4KB)"]
+  L1 -->|"l1[1] = l2_1 (table)<br/>VA[38:30]=1<br/>0x4000_0000–0x7FFF_FFFF"| L2_1["L2_1 表 (4KB)"]
+  L1 -->|"l1[2] = l2_2 (table)<br/>VA[38:30]=2<br/>0x8000_0000–0xBFFF_FFFF"| L2_2["L2_2 表 (4KB)"]
+  L2_0 -->|"l2_0[0x48] = 2MB block<br/>Device<br/>PA=0x0900_0000"| UART["UART<br/>VA 0x0900_0000–0x091F_FFFF"]
+  L2_1 -->|"l2_1[0] = 2MB block<br/>Normal<br/>PA=0x4000_0000"| RAM["RAM<br/>VA 0x4000_0000–0x401F_FFFF"]
+  L2_2 -->|"l2_2[0] = l3_test (table)"| L3T["L3_test 表 (4KB)"]
+  L2_2 -->|"l2_2[0x80] = l3_ro (table)"| L3R["L3_ro 表 (4KB)"]
+  L2_2 -->|"l2_2[0x100] = 0"| FAULT["invalid<br/>访问 0xA000_0000 fault"]
+  L3T -->|"l3_test[0] = 4KB page RW<br/>PA=test_page_a"| TEST["VA 0x8000_0000–0x8000_0FFF"]
+  L3R -->|"l3_ro[0] = 4KB page RO<br/>PA=ro_page"| RO["VA 0x9000_0000–0x9000_0FFF"]
+```
+
+用 VA 的索引位走一遍：
+
+| VA | L0[47:39] | L1[38:30] | L2[29:21] | L3[20:12] | 命中 | 结果 |
+|---|---|---|---|---|---|---|
+| `0x0900_0000` | 0 | 0 | 0x48 | — | `l0[0]→l1[0]→l2_0[0x48]` | 2MB Device block，PA=`0x0900_0000` |
+| `0x4000_0000` | 0 | 1 | 0 | — | `l0[0]→l1[1]→l2_1[0]` | 2MB Normal block，PA=`0x4000_0000` |
+| `0x8000_0000` | 0 | 2 | 0 | 0 | `...→l2_2[0]→l3_test[0]` | 4KB page，PA=`test_page_a` |
+| `0x9000_0000` | 0 | 2 | 0x80 | 0 | `...→l2_2[0x80]→l3_ro[0]` | 4KB RO page，PA=`ro_page` |
+| `0xA000_0000` | 0 | 2 | 0x100 | — | `l2_2[0x100]=0` | invalid → translation fault |
+
+未列出的表项都是 0（invalid）；例如 `L3_test` 只有 `[0]` 有效，其余 511 项未映射。
+
 ### 结果
 
 ```text
+[PTE] 字段：条目 = 描述符  VA=覆盖范围  类型/角色  PA=输出地址  其他属性
 [PTE] 低两位：00=invalid，01=block，11=table(L0–L2)/page(L3)
 [PTE] 属性：AttrIndx 0=Normal WB / 1=Device nGnRnE；AF=1 已访问；AP 0=RW / 2=RO
-[PTE] L0[0]                               = 0x000000004000d003  table   PA=0x4000d000
-[PTE] L1[1] (0x4000_0000)                 = 0x000000004000b003  table   PA=0x4000b000
-[PTE] L2_0[0x48] (UART 2MB)               = 0x0040000009000405  block   PA=0x09000000  Device nGnRnE AP=RW   AF=1
-[PTE] L2_1[0] (RAM 2MB)                   = 0x0000000040000701  block   PA=0x40000000  Normal WB     AP=RW   AF=1
-[PTE] L2_2[0x00] -> L3_test               = 0x0000000040009003  table   PA=0x40009000
-[PTE] L2_2[0x80] -> L3_ro                 = 0x0000000040008003  table   PA=0x40008000
-[PTE] L3_test[0] (0x8000_0000 page)       = 0x0000000040007703  page    PA=0x40007000  Normal WB     AP=RW   AF=1
-[PTE] L3_ro[0] (0x9000_0000 RO page)      = 0x0000000040005783  page    PA=0x40005000  Normal WB     AP=RO   AF=1
-[PTE] L2_2[0x100] (0xA000_0000 unmapped)  = 0x0000000000000000  invalid  (访问会触发 translation fault)
+[PTE] L0[0]               = 0x000000004000d003  VA=0x0000_0000-0x7F_FFFF_FFFF      table -> L1           PA=0x4000d000
+[PTE] L1[1]               = 0x000000004000b003  VA=0x4000_0000-0x7FFF_FFFF         table -> L2_1         PA=0x4000b000
+[PTE] L2_0[0x48]          = 0x0040000009000405  VA=0x0900_0000-0x091F_FFFF         block UART            PA=0x09000000  Device nGnRnE AP=RW   AF=1
+[PTE] L2_1[0]             = 0x0000000040000701  VA=0x4000_0000-0x401F_FFFF         block RAM             PA=0x40000000  Normal WB     AP=RW   AF=1
+[PTE] L2_2[0x00]          = 0x0000000040009003  VA=0x8000_0000-0x801F_FFFF         table -> L3_test      PA=0x40009000
+[PTE] L2_2[0x80]          = 0x0000000040008003  VA=0x9000_0000-0x901F_FFFF         table -> L3_ro        PA=0x40008000
+[PTE] L3_test[0]          = 0x0000000040007703  VA=0x8000_0000-0x8000_0FFF         page test_page_a      PA=0x40007000  Normal WB     AP=RW   AF=1
+[PTE] L3_ro[0]            = 0x0000000040005783  VA=0x9000_0000-0x9000_0FFF         page ro_page (RO)     PA=0x40005000  Normal WB     AP=RO   AF=1
+[PTE] L2_2[0x100]         = 0x0000000000000000  VA=0xA000_0000-0xA01F_FFFF         invalid unmapped      (访问触发 translation fault)
 [MMU] VA 0x4000_0000 (RAM) 在 L1[1]，用 2MB Normal block 恒等映射
 [MMU] VA 0x8000_0000 遍历：L0[0] → L1[2] → L2[0] → L3[0] → 4KB page PA=0x40007000
 [MMU] VA 0x0900_0000 遍历：L0[0] → L1[0] → L2[0x48] → 2MB block PA=0x09000000 (L2 结束)
@@ -91,6 +122,20 @@ l3_ro[0]   = page_ro((unsigned long)ro_page);
 - `0x8000_0000` 落在 L1[2] → L2_2[0] → L3_test[0]，是 **4KB page**，走满四级。
 - `0xA000_0000` 对应 L2_2[0x100]，表项为 0（invalid），所以访问它必然触发 translation fault。
 - 描述符低两位：`0b11` 在 L0–L2 是 table、在 L3 是 page；`0b01` 是 block；`0b00` 是 invalid。
+
+| 级别 | VA 索引位 | 每个表项覆盖 | 本例 |
+|---|---|---|---|
+| L0 | `[47:39]` | 512GB | `L0[0]` 覆盖 `0x0–0x7F_FFFF_FFFF` |
+| L1 | `[38:30]` | 1GB | `L1[0]/[1]/[2]` 覆盖低 3GB |
+| L2 | `[29:21]` | 2MB | `L2_0[0x48]`=UART，`L2_1[0]`=RAM block |
+| L3 | `[20:12]` | 4KB | `L3_test[0]`/`L3_ro[0]` |
+| offset | `[11:0]` | — | 页内偏移，不翻译 |
+
+`L1[0] = l2_0 | 0b11` 的含义是“当 VA[38:30]==0 时，下一级表在 `l2_0`”，它只为 `0x0000_0000–0x3FFF_FFFF` 这个 **1GB 窗口**指定了 L2 表；具体映射成 2MB block 还是 4KB page，要看 L2/L3 表项。table/block/page 的通用概念见精读版 §5.1。
+
+> **页表不是“写进寄存器”的**：`l1[0] = (unsigned long)l2_0 | DESC_TABLE` 只是把 64 位描述符写进内存里的 `l1` 数组；`l0/l1/l2_*` 都是 `.bss` 里的 4KB 数组。真正告诉 MMU 的是 `TTBR0_EL1`（根表地址）、`TCR_EL1`（颗粒/大小）、`MAIR_EL1`（属性）和 `SCTLR_EL1.M`（开关）；TLB miss 时硬件从这些表里逐级读描述符。
+>
+> 反汇编里 `x14/x18` 等变化只是编译器给 C 局部变量/中间值分配的通用寄存器（x0–x18 是 caller-saved 临时寄存器），不是页表寄存器；同一寄存器在不同代码段会被复用。
 
 ---
 
@@ -115,12 +160,18 @@ msr vttbr_el2, x1             // boot.S：VMID=0x55
 ### 结果
 
 ```text
+[STEP 1/9] ID 寄存器与地址大小(§4.3 / §6)
 [REG] ID_AA64MMFR0_EL1                    = 0x2100032310201126
 [VAL] PARange                             = 6
 [VAL] 物理地址位数                        = 52
 [VAL] ID_AA64MMFR2.CnP                    = 1
 [REG] VTTBR_EL2 (VMID=0x55)               = 0x0055000000000000
 [MMU] TCR_EL1.T0SZ=16 → 48 位 VA，4KB 颗粒，起始级别 L0
+
+（STEP 2 的页表输出见 §一）
+
+[STEP 3/9] 配置 TCR/TTBR/MAIR 并打开 MMU(§6.2 / §6.3)
+[REG] MAIR_EL1                            = 0x00000000000000ff
 [REG] TCR_EL1                             = 0x0000000000003510
 [MMU] TCR_EL1.IPS=32 位(PS=0)，本例所有地址均 < 4GB
 [REG] TTBR0_EL1 (ASID/CnP)                = 0x001200004000e001
@@ -133,6 +184,7 @@ msr vttbr_el2, x1             // boot.S：VMID=0x55
 - `TTBR0_EL1 = 0x001200004000e001`：高 16 位是 ASID=0x12，低 bit0=1 是 CnP，`BADDR` 指向 L0 表。
 - `VTTBR_EL2` 只有 VMID（0x55），`BADDR=0`；`HCR_EL2.VM=0`，stage 2 关闭。按 §4.5，即使不开 stage 2，EL0/EL1 翻译仍会用 VMID 标记 TLB。
 - 本例页表项都是全局映射（`nG=0`），所以 ASID 只是“设了值”，不参与 TLB 匹配；要验证 ASID 的隔离效果需要两套页表/两个 ASID，本例未做。
+- `ID_AA64MMFR2_EL1.CnP` 是**只读**的“是否实现 FEAT_CnP”标识；`TTBR0_EL1.CnP`（bit0）是**软件可写**的控制位。两者关系是：ID 说“能不能用”，TTBR 位说“用不用”。本例 `ID_AA64MMFR2.CnP=1`，代码才把 TTBR0_EL1 的 bit0 置 1；若 ID=0，该位是 RES0，写了也读回 0。CnP 只影响“TLB 项能否跨 PE 共享”，不改变页表内容；本例单核且页表项 `nG=0`，所以看不到额外的翻译效果。
 
 ---
 
@@ -154,8 +206,8 @@ mair = 0x00FFUL;
 ### 结果
 
 ```text
-[PTE] L3_test[0] (0x8000_0000 page)       = 0x0000000040007703  page    PA=0x40007000  Normal WB     AP=RW   AF=1
-[PTE] L3_ro[0] (0x9000_0000 RO page)      = 0x0000000040005783  page    PA=0x40005000  Normal WB     AP=RO   AF=1
+[PTE] L3_test[0]          = 0x0000000040007703  VA=0x8000_0000-0x8000_0FFF         page test_page_a      PA=0x40007000  Normal WB     AP=RW   AF=1
+[PTE] L3_ro[0]            = 0x0000000040005783  VA=0x9000_0000-0x9000_0FFF         page ro_page (RO)     PA=0x40005000  Normal WB     AP=RO   AF=1
 [REG] MAIR_EL1                            = 0x00000000000000ff
 [REG] TCR_EL1                             = 0x0000000000003510
 ```
@@ -167,6 +219,10 @@ mair = 0x00FFUL;
 - `AP=0` 表示 EL1 可读写；`AP=2`（`AP[2]=1`）表示 EL1 只读。
 - `AF=1`：访问标志预先置 1，避免第一次访问触发 Access Flag fault。
 - UART 的 Device block 还置了 `UXN`（不可执行），防止从设备空间取指。
+
+> **`T0SZ` 不是“随便填 1/2”**：`VA 位数 = 64 − T0SZ`。AArch64 的 VA 最大只有 48 位（基线）、52 位（FEAT_LVA）或 56 位（Armv9.3），所以 4KB 颗粒下 `T0SZ` 的最小值分别是 16、12、8；`T0SZ=1/2` 会要求 63/62 位 VA，属于保留/无效配置。`TG0/TG1` 才是**颗粒**字段（`00`=4KB，`01`=64KB，`10`=16KB），本示例 `TG0=00`；改成 `01/10` 会改变索引位、block/page 大小和页表对齐，不能只改这一位。
+>
+> 本例 `TCR_EL1 = 0x3510` 的分解：`T0SZ=0x10(16) → 48 位 VA`、`TG0=00 → 4KB`、`SH0=11 → inner shareable`、`ORGN0/IRGN0=01 → 表遍历 WB`、`IPS=000 → 32 位输出地址`。
 
 ---
 
@@ -258,14 +314,14 @@ if (ec == 0x25 || ec == 0x24) {
 ```text
 [REG] ESR_EL1                             = 0x000000009600004f
 [REG] FAR_EL1                             = 0x0000000090000000
-[REG] ELR_EL1                             = 0x0000000040002154
+[REG] ELR_EL1                             = 0x000000004000223c
 [EXC] EC=0x25 DFSC=0x0f Permission fault, level 3
 [EXC] ELR_EL1 += 4，跳过 fault 指令后继续
 [VAL] 权限故障计数                        = 1
 
 [REG] ESR_EL1                             = 0x0000000096000006
 [REG] FAR_EL1                             = 0x00000000a0000000
-[REG] ELR_EL1                             = 0x0000000040002190
+[REG] ELR_EL1                             = 0x0000000040002278
 [EXC] EC=0x25 DFSC=0x06 Translation fault, level 2
 [EXC] ELR_EL1 += 4，跳过 fault 指令后继续
 [VAL] 翻译故障计数                        = 1
@@ -330,7 +386,7 @@ v3 = *(volatile unsigned int *)VA_TEST;
 
 ```text
 [REG] 初始：VA→A                         = 0x000000000000aaaa
-[PTE] L3_test[0] (after change)           = 0x0000000040006703  page    PA=0x40006000  Normal WB     AP=RW   AF=1
+[PTE] L3_test[0] (after)  = 0x0000000040006703  VA=0x8000_0000-0x8000_0FFF         page test_page_b      PA=0x40006000  Normal WB     AP=RW   AF=1
 [REG] test_page_b PA                      = 0x0000000040006000
 [AT] 改 PTE 后 AT S1E1R                  PAR_EL1=0xff00000040006b80  PA=0x0000000040006000
 [REG] 改 PTE 后(未 TLBI)                  = 0x000000000000aaaa
@@ -514,17 +570,18 @@ Stage                               : Stage 1 only (HCR_EL2.VM=0)
 [MMU] TCR_EL1.T0SZ=16 → 48 位 VA，4KB 颗粒，起始级别 L0
 
 [STEP 2/9] 建立页表：L0→L3、block/page(§3 / §5 / §6)
+[PTE] 字段：条目 = 描述符  VA=覆盖范围  类型/角色  PA=输出地址  其他属性
 [PTE] 低两位：00=invalid，01=block，11=table(L0–L2)/page(L3)
 [PTE] 属性：AttrIndx 0=Normal WB / 1=Device nGnRnE；AF=1 已访问；AP 0=RW / 2=RO
-[PTE] L0[0]                               = 0x000000004000d003  table   PA=0x4000d000
-[PTE] L1[1] (0x4000_0000)                 = 0x000000004000b003  table   PA=0x4000b000
-[PTE] L2_0[0x48] (UART 2MB)               = 0x0040000009000405  block   PA=0x09000000  Device nGnRnE AP=RW   AF=1
-[PTE] L2_1[0] (RAM 2MB)                   = 0x0000000040000701  block   PA=0x40000000  Normal WB     AP=RW   AF=1
-[PTE] L2_2[0x00] -> L3_test               = 0x0000000040009003  table   PA=0x40009000
-[PTE] L2_2[0x80] -> L3_ro                 = 0x0000000040008003  table   PA=0x40008000
-[PTE] L3_test[0] (0x8000_0000 page)       = 0x0000000040007703  page    PA=0x40007000  Normal WB     AP=RW   AF=1
-[PTE] L3_ro[0] (0x9000_0000 RO page)      = 0x0000000040005783  page    PA=0x40005000  Normal WB     AP=RO   AF=1
-[PTE] L2_2[0x100] (0xA000_0000 unmapped)  = 0x0000000000000000  invalid  (访问会触发 translation fault)
+[PTE] L0[0]               = 0x000000004000d003  VA=0x0000_0000-0x7F_FFFF_FFFF      table -> L1           PA=0x4000d000
+[PTE] L1[1]               = 0x000000004000b003  VA=0x4000_0000-0x7FFF_FFFF         table -> L2_1         PA=0x4000b000
+[PTE] L2_0[0x48]          = 0x0040000009000405  VA=0x0900_0000-0x091F_FFFF         block UART            PA=0x09000000  Device nGnRnE AP=RW   AF=1
+[PTE] L2_1[0]             = 0x0000000040000701  VA=0x4000_0000-0x401F_FFFF         block RAM             PA=0x40000000  Normal WB     AP=RW   AF=1
+[PTE] L2_2[0x00]          = 0x0000000040009003  VA=0x8000_0000-0x801F_FFFF         table -> L3_test      PA=0x40009000
+[PTE] L2_2[0x80]          = 0x0000000040008003  VA=0x9000_0000-0x901F_FFFF         table -> L3_ro        PA=0x40008000
+[PTE] L3_test[0]          = 0x0000000040007703  VA=0x8000_0000-0x8000_0FFF         page test_page_a      PA=0x40007000  Normal WB     AP=RW   AF=1
+[PTE] L3_ro[0]            = 0x0000000040005783  VA=0x9000_0000-0x9000_0FFF         page ro_page (RO)     PA=0x40005000  Normal WB     AP=RO   AF=1
+[PTE] L2_2[0x100]         = 0x0000000000000000  VA=0xA000_0000-0xA01F_FFFF         invalid unmapped      (访问触发 translation fault)
 [MMU] VA 0x4000_0000 (RAM) 在 L1[1]，用 2MB Normal block 恒等映射
 [MMU] VA 0x8000_0000 遍历：L0[0] → L1[2] → L2[0] → L3[0] → 4KB page PA=0x40007000
 [MMU] VA 0x0900_0000 遍历：L0[0] → L1[0] → L2[0x48] → 2MB block PA=0x09000000 (L2 结束)
@@ -549,7 +606,7 @@ Stage                               : Stage 1 only (HCR_EL2.VM=0)
 [EXC] synchronous exception (data abort)
 [REG] ESR_EL1                             = 0x000000009600004f
 [REG] FAR_EL1                             = 0x0000000090000000
-[REG] ELR_EL1                             = 0x0000000040002154
+[REG] ELR_EL1                             = 0x000000004000223c
 [EXC] EC=0x25 DFSC=0x0f Permission fault, level 3
 [EXC] ELR_EL1 += 4，跳过 fault 指令后继续
 [VAL] 权限故障计数                        = 1
@@ -559,7 +616,7 @@ Stage                               : Stage 1 only (HCR_EL2.VM=0)
 [EXC] synchronous exception (data abort)
 [REG] ESR_EL1                             = 0x0000000096000006
 [REG] FAR_EL1                             = 0x00000000a0000000
-[REG] ELR_EL1                             = 0x0000000040002190
+[REG] ELR_EL1                             = 0x0000000040002278
 [EXC] EC=0x25 DFSC=0x06 Translation fault, level 2
 [EXC] ELR_EL1 += 4，跳过 fault 指令后继续
 [VAL] 翻译故障计数                        = 1
@@ -572,7 +629,7 @@ Stage                               : Stage 1 only (HCR_EL2.VM=0)
 
 [STEP 8/9] TLB 与 TLBI / BBM(§7)
 [REG] 初始：VA→A                         = 0x000000000000aaaa
-[PTE] L3_test[0] (after change)           = 0x0000000040006703  page    PA=0x40006000  Normal WB     AP=RW   AF=1
+[PTE] L3_test[0] (after)  = 0x0000000040006703  VA=0x8000_0000-0x8000_0FFF         page test_page_b      PA=0x40006000  Normal WB     AP=RW   AF=1
 [REG] test_page_b PA                      = 0x0000000040006000
 [AT] 改 PTE 后 AT S1E1R                  PAR_EL1=0xff00000040006b80  PA=0x0000000040006000
 [REG] 改 PTE 后(未 TLBI)                  = 0x000000000000aaaa

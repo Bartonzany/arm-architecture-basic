@@ -18,7 +18,8 @@ ok(m && m[1] && m[1].length > 5000, "script 提取");
 // ---- 最小 DOM 桩 ----
 const els = {};
 function mk(){
-  return { innerHTML:"", textContent:"", value:"500", scrollTop:0, scrollHeight:0, style:{}, className:"",
+  return { innerHTML:"", textContent:"", value:"500", scrollTop:0, scrollHeight:0, style:{}, className:"", checked:true,
+    classList:{add(){},remove(){},toggle(){}}, scrollIntoView(){},
     querySelector:()=>null, querySelectorAll:()=>[], addEventListener:()=>{}, onclick:null, onchange:null };
 }
 const document = {
@@ -28,7 +29,7 @@ const document = {
 
 let err = null;
 try {
-  const f = new Function("document", m[1] + "\n;globalThis.__goto=gotoIdx;globalThis.__STEPS=STEPS;");
+  const f = new Function("document", m[1] + "\n;globalThis.__goto=gotoIdx;globalThis.__STEPS=STEPS;globalThis.__BF=BFPRIORITY;globalThis.__ROWS=ROWS;globalThis.__BFNAME=BFNAME;");
   f(document);
 } catch(e){ err = e; }
 ok(err === null, "运行无异常: " + (err ? (err.stack||"").split("\n").slice(0,3).join(" | ") : "ok"));
@@ -37,6 +38,8 @@ if(err === null){
   const goto = globalThis.__goto;
   const STEPS = globalThis.__STEPS;
   ok(STEPS.length >= 20, "步骤数: " + STEPS.length);
+  ok(globalThis.__BF.includes("spsr_el3") && globalThis.__ROWS.spsr_el3 && globalThis.__BFNAME.spsr_el3, "SPSR_EL3 已纳入位域视图");
+  ok(globalThis.__BF.every(k => globalThis.__ROWS[k] && globalThis.__BFNAME[k]), "位域寄存器定义完整（ROWS/BFNAME 齐全）");
 
   // 逐步骤渲染
   let rendered = 0;
@@ -63,6 +66,14 @@ if(err === null){
   i = stepByTitle("改 L3_test[0]");
   ok(i >= 0, "找到改 PTE 步骤");
   if(i >= 0){ goto(i); ok(walkText().includes("0x40006000"), "改 PTE 后 → PA 0x40006000 (B)"); }
+
+  // 位域视图：首次写入应像模板一样按 old=0 触发 flip（红→绿）并列出位变化
+  i = stepByTitle("SCR_EL3：NS=1,RW=1");
+  if(i >= 0){ goto(i); ok(els.bfwrap.innerHTML.includes("flip"), "首次写入触发 flip 动画类"); ok(els.bfchg.textContent.includes("bit0(NS)"), "首次写入显示位变化"); }
+
+  // 多位变化应折叠为简要概括（不再逐位罗列）
+  i = stepByTitle("读 ID_AA64MMFR0");
+  if(i >= 0){ goto(i); ok(els.bfchg.textContent.includes("位变化") && !els.bfchg.textContent.includes("bit"), "多位变化用简要概括"); }
 
   // 描述符位域面板在聚焦步骤有内容
   i = stepByTitle("L3_test[0] 4KB page");

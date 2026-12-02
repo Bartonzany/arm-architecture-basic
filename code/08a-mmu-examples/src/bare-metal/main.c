@@ -246,17 +246,21 @@ static const char *desc_ap(unsigned long d) {
     }
 }
 
-static void log_desc(const char *name, unsigned long d, int level) {
+static void log_desc(const char *name, unsigned long d, int level,
+                     const char *va, const char *role) {
     unsigned long type = d & 0x3UL;
 
     log_begin("[PTE]");
-    log_pad(name, LOG_FIELD_WIDTH);
+    log_pad(name, 20);
     uart_puts("= 0x");
     uart_puthex(d, 16);
+    uart_puts("  VA=");
+    log_pad(va, 30);
     uart_puts("  ");
+    log_pad(role, 20);
 
     if (type == 1) {                 /* block */
-        uart_puts("block   PA=0x");
+        uart_puts("  PA=0x");
         uart_puthex(d & 0x00000000FFE00000UL, 8);
         uart_puts("  ");
         log_pad(desc_attr(d), 14);
@@ -264,10 +268,10 @@ static void log_desc(const char *name, unsigned long d, int level) {
         uart_puts(desc_ap(d));
         uart_puts("   AF=");
         uart_putdec((d >> 10) & 0x1UL);
-    } else if (type == 3) {          /* table（L0-L2）或 page（L3） */
-        uart_puts(level == 3 ? "page    PA=0x" : "table   PA=0x");
+    } else if (type == 3) {
+        uart_puts("  PA=0x");
         uart_puthex(d & 0x00000000FFFFF000UL, 8);
-        if (level == 3) {
+        if (level == 3) {            /* page */
             uart_puts("  ");
             log_pad(desc_attr(d), 14);
             uart_puts("AP=");
@@ -276,7 +280,7 @@ static void log_desc(const char *name, unsigned long d, int level) {
             uart_putdec((d >> 10) & 0x1UL);
         }
     } else {                         /* invalid */
-        uart_puts("invalid  (访问会触发 translation fault)");
+        uart_puts("  (访问触发 translation fault)");
     }
     uart_putc('\n');
 }
@@ -438,17 +442,27 @@ static void step1_ids(void) {
 static void step2_tables(void) {
     log_step(2, STEP_TOTAL, "建立页表：L0→L3、block/page(§3 / §5 / §6)");
     build_tables();
+    log_line("[PTE]", "字段：条目 = 描述符  VA=覆盖范围  类型/角色  PA=输出地址  其他属性");
     log_line("[PTE]", "低两位：00=invalid，01=block，11=table(L0–L2)/page(L3)");
     log_line("[PTE]", "属性：AttrIndx 0=Normal WB / 1=Device nGnRnE；AF=1 已访问；AP 0=RW / 2=RO");
-    log_desc("L0[0]", l0[0], 0);
-    log_desc("L1[1] (0x4000_0000)", l1[1], 1);
-    log_desc("L2_0[0x48] (UART 2MB)", l2_0[0x48], 2);
-    log_desc("L2_1[0] (RAM 2MB)", l2_1[0], 2);
-    log_desc("L2_2[0x00] -> L3_test", l2_2[0x00], 2);
-    log_desc("L2_2[0x80] -> L3_ro", l2_2[0x80], 2);
-    log_desc("L3_test[0] (0x8000_0000 page)", l3_test[0], 3);
-    log_desc("L3_ro[0] (0x9000_0000 RO page)", l3_ro[0], 3);
-    log_desc("L2_2[0x100] (0xA000_0000 unmapped)", l2_2[0x100], 2);
+    log_desc("L0[0]", l0[0], 0,
+             "0x0000_0000-0x7F_FFFF_FFFF", "table -> L1");
+    log_desc("L1[1]", l1[1], 1,
+             "0x4000_0000-0x7FFF_FFFF", "table -> L2_1");
+    log_desc("L2_0[0x48]", l2_0[0x48], 2,
+             "0x0900_0000-0x091F_FFFF", "block UART");
+    log_desc("L2_1[0]", l2_1[0], 2,
+             "0x4000_0000-0x401F_FFFF", "block RAM");
+    log_desc("L2_2[0x00]", l2_2[0x00], 2,
+             "0x8000_0000-0x801F_FFFF", "table -> L3_test");
+    log_desc("L2_2[0x80]", l2_2[0x80], 2,
+             "0x9000_0000-0x901F_FFFF", "table -> L3_ro");
+    log_desc("L3_test[0]", l3_test[0], 3,
+             "0x8000_0000-0x8000_0FFF", "page test_page_a");
+    log_desc("L3_ro[0]", l3_ro[0], 3,
+             "0x9000_0000-0x9000_0FFF", "page ro_page (RO)");
+    log_desc("L2_2[0x100]", l2_2[0x100], 2,
+             "0xA000_0000-0xA01F_FFFF", "invalid unmapped");
     log_line("[MMU]", "VA 0x4000_0000 (RAM) 在 L1[1]，用 2MB Normal block 恒等映射");
     log_line("[MMU]", "VA 0x8000_0000 遍历：L0[0] → L1[2] → L2[0] → L3[0] → 4KB page PA=0x40007000");
     log_line("[MMU]", "VA 0x0900_0000 遍历：L0[0] → L1[0] → L2[0x48] → 2MB block PA=0x09000000 (L2 结束)");
@@ -545,7 +559,8 @@ static void step8_tlb_bbm(void) {
     l3_test[0] = page_rw((unsigned long)test_page_b);
     dsb_ish();
     *(volatile unsigned int *)test_page_b = 0xBBBBU;
-    log_desc("L3_test[0] (after change)", l3_test[0], 3);
+    log_desc("L3_test[0] (after)", l3_test[0], 3,
+             "0x8000_0000-0x8000_0FFF", "page test_page_b");
     log_reg("test_page_b PA", (unsigned long)test_page_b);
     par = at_s1e1r(VA_TEST);
     print_par("改 PTE 后 AT S1E1R", par);
