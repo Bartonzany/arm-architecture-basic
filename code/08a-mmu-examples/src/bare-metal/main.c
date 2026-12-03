@@ -24,6 +24,11 @@
 #define TCR_VALUE   0x3510UL   /* T0SZ=16, IRGN0/ORGN0=WB, SH0=inner, TG0=4KB */
 #define MAIR_VALUE  0x00FFUL   /* Attr0=Normal WB, Attr1=Device-nGnRnE */
 #define ASID_DEMO   0x12UL     /* 示例 ASID */
+
+#define VA_TEST_RANGE "0x8000_0000-0x8000_0FFF"
+#define VA_RO_RANGE   "0x9000_0000-0x9000_0FFF"
+#define TLB_PAGE_A_VALUE 0xAAAAU
+#define TLB_PAGE_B_VALUE 0xBBBBU
 #define STEP_TOTAL  9
 #define LOG_FIELD_WIDTH 36   /* 日志左栏宽度（显示列） */
 
@@ -64,6 +69,35 @@ static unsigned char test_page_a[4096] __attribute__((aligned(4096)));
 static unsigned char test_page_b[4096] __attribute__((aligned(4096)));
 static unsigned char ro_page[4096]     __attribute__((aligned(4096)));
 
+/* ================= ANSI 颜色（NO_COLOR 可关闭） ================= */
+#ifdef NO_COLOR
+#define CLR_RESET   ""
+#define CLR_BOLD    ""
+#define CLR_DIM     ""
+#define CLR_RED     ""
+#define CLR_GREEN   ""
+#define CLR_YELLOW  ""
+#define CLR_BLUE    ""
+#define CLR_MAGENTA ""
+#define CLR_CYAN    ""
+#define CLR_ORANGE  ""
+#define CLR_LRED    ""
+#define CLR_LGREEN  ""
+#else
+#define CLR_RESET   "\033[0m"
+#define CLR_BOLD    "\033[1m"
+#define CLR_DIM     "\033[2m"
+#define CLR_RED     "\033[38;2;255;70;70m"
+#define CLR_GREEN   "\033[38;2;40;230;60m"
+#define CLR_YELLOW  "\033[38;2;255;205;0m"
+#define CLR_BLUE    "\033[38;2;70;150;255m"
+#define CLR_MAGENTA "\033[38;2;255;90;255m"
+#define CLR_CYAN    "\033[38;2;0;210;255m"
+#define CLR_ORANGE  "\033[38;2;255;150;0m"
+#define CLR_LRED    "\033[1;38;2;255;50;50m"
+#define CLR_LGREEN  "\033[1;38;2;50;255;50m"
+#endif
+
 /* ================= UART / 日志 ================= */
 
 static void uart_putc(char c) { *UART0_DR = (unsigned int)c; }
@@ -90,9 +124,33 @@ static void uart_putdec(unsigned long v) {
         uart_putc(buf[--i]);
 }
 
+static const char *tag_color(const char *tag) {
+    switch (tag[1]) {
+        case 'R': return CLR_DIM;      /* [REG] */
+        case 'V': return CLR_YELLOW;   /* [VAL] */
+        case 'P': return CLR_MAGENTA;  /* [PTE] */
+        case 'M': return CLR_CYAN;     /* [MMU] */
+        case 'A': return CLR_BLUE;     /* [AT] */
+        case 'T': return CLR_ORANGE;   /* [TLB] */
+        case 'E': return CLR_LRED;     /* [EXC] */
+        case 'O': return CLR_LGREEN;   /* [OK] */
+        case 'W': return CLR_YELLOW;   /* [WARN] */
+        default:  return CLR_RESET;
+    }
+}
+
 static void log_begin(const char *tag) {
-    uart_puts(tag);
-    uart_puts(" ");
+    int n = 0;
+    uart_puts(tag_color(tag));
+    while (tag[n] != '\0') {
+        uart_putc(tag[n]);
+        n++;
+    }
+    uart_puts(CLR_RESET);
+    while (n < 6) {          /* 所有标签占 6 列（[REG] 5 + 1，[AT] 4 + 2） */
+        uart_putc(' ');
+        n++;
+    }
 }
 
 /* 估算显示宽度：ASCII/2 字节字符算 1 列，CJK（3/4 字节）算 2 列 */
@@ -129,7 +187,9 @@ static void log_line(const char *tag, const char *msg) {
 }
 
 static void log_kv(const char *key, const char *val) {
+    uart_puts(CLR_BOLD);
     log_pad(key, LOG_FIELD_WIDTH);
+    uart_puts(CLR_RESET);
     uart_puts(": ");
     uart_puts(val);
     uart_putc('\n');
@@ -153,20 +213,21 @@ static void log_dec(const char *name, unsigned long val) {
 
 static void log_step(unsigned int n, unsigned int total, const char *title) {
     uart_putc('\n');
-    uart_puts("[STEP ");
+    uart_puts(CLR_MAGENTA CLR_BOLD "[STEP ");
     uart_putdec(n);
     uart_puts("/");
     uart_putdec(total);
-    uart_puts("] ");
+    uart_puts("]" CLR_RESET " ");
+    uart_puts(CLR_BOLD);
     uart_puts(title);
-    uart_putc('\n');
+    uart_puts(CLR_RESET "\n");
 }
 
 static void log_banner(const char *title) {
     uart_putc('\n');
-    uart_puts("========== ");
+    uart_puts(CLR_BLUE CLR_BOLD "========== ");
     uart_puts(title);
-    uart_puts(" ==========\n\n");
+    uart_puts(" ==========" CLR_RESET "\n\n");
 }
 
 /* ================= 描述符 / 页表 ================= */
@@ -251,7 +312,7 @@ static void log_desc(const char *name, unsigned long d, int level,
     unsigned long type = d & 0x3UL;
 
     log_begin("[PTE]");
-    log_pad(name, 20);
+    log_pad(name, LOG_FIELD_WIDTH);
     uart_puts("= 0x");
     uart_puthex(d, 16);
     uart_puts("  VA=");
@@ -341,8 +402,9 @@ static const char *fst_str(unsigned long fst) {
 static void print_par(const char *what, unsigned long par) {
     log_begin("[AT]");
     log_pad(what, LOG_FIELD_WIDTH);
-    uart_puts("PAR_EL1=0x");
+    uart_puts("= 0x");
     uart_puthex(par, 16);
+    uart_puts("  (PAR_EL1)");
     if (par & 1UL) {
         unsigned long fst = (par >> 1) & 0x3FUL;
         uart_puts("  FAULT: ");
@@ -458,9 +520,9 @@ static void step2_tables(void) {
     log_desc("L2_2[0x80]", l2_2[0x80], 2,
              "0x9000_0000-0x901F_FFFF", "table -> L3_ro");
     log_desc("L3_test[0]", l3_test[0], 3,
-             "0x8000_0000-0x8000_0FFF", "page test_page_a");
+             VA_TEST_RANGE, "page test_page_a");
     log_desc("L3_ro[0]", l3_ro[0], 3,
-             "0x9000_0000-0x9000_0FFF", "page ro_page (RO)");
+             VA_RO_RANGE, "page ro_page (RO)");
     log_desc("L2_2[0x100]", l2_2[0x100], 2,
              "0xA000_0000-0xA01F_FFFF", "invalid unmapped");
     log_line("[MMU]", "VA 0x4000_0000 (RAM) 在 L1[1]，用 2MB Normal block 恒等映射");
@@ -546,45 +608,68 @@ static void step7_at(void) {
     print_par("AT S1E1R 0xA000_0000 (unmapped)", par);
 }
 
+/* STEP 8 辅助：用 VA 读测试页、改 PTE、观察 TLB */
+static unsigned int read_test_va(void) {
+    return *(volatile unsigned int *)VA_TEST;
+}
+
+static void write_page_word(void *page, unsigned int value) {
+    *(volatile unsigned int *)page = value;
+}
+
+static void map_test_va_to(void *page) {
+    l3_test[0] = page_rw((unsigned long)page);
+    dsb_ish();
+}
+
+static void unmap_test_va(void) {
+    l3_test[0] = 0;
+    dsb_ish();
+}
+
+static void report_stale_or_new(unsigned int value) {
+    log_line("[TLB]", value == TLB_PAGE_A_VALUE
+        ? "仍读到旧值 0xAAAA → TLB 命中旧翻译"
+        : "读到新值 → 本实现未保留旧 TLB 项");
+}
+
 /* STEP 8：TLB 命中旧值、TLBI、BBM（§7） */
 static void step8_tlb_bbm(void) {
     unsigned long par;
-    unsigned int v1, v2, v3, v4;
+    unsigned int v_before, v_stale, v_flushed, v_bbm;
 
     log_step(8, STEP_TOTAL, "TLB 与 TLBI / BBM(§7)");
-    *(volatile unsigned int *)test_page_a = 0xAAAAU;
-    v1 = *(volatile unsigned int *)VA_TEST;       /* 先建立 TLB 项 */
-    log_reg("初始：VA→A", v1);
 
-    l3_test[0] = page_rw((unsigned long)test_page_b);
-    dsb_ish();
-    *(volatile unsigned int *)test_page_b = 0xBBBBU;
+    /* 1) 先读一次，让 VA_TEST 的翻译进入 TLB */
+    write_page_word(test_page_a, TLB_PAGE_A_VALUE);
+    v_before = read_test_va();
+    log_reg("初始读取(VA->test_page_a)", v_before);
+
+    /* 2) 只改 PTE，不 TLBI：数据访问仍可能命中旧 TLB 项 */
+    map_test_va_to(test_page_b);
+    write_page_word(test_page_b, TLB_PAGE_B_VALUE);
     log_desc("L3_test[0] (after)", l3_test[0], 3,
-             "0x8000_0000-0x8000_0FFF", "page test_page_b");
+             VA_TEST_RANGE, "page test_page_b");
     log_reg("test_page_b PA", (unsigned long)test_page_b);
     par = at_s1e1r(VA_TEST);
     print_par("改 PTE 后 AT S1E1R", par);
-    v2 = *(volatile unsigned int *)VA_TEST;       /* 未 TLBI，可能命中旧 TLB */
-    log_reg("改 PTE 后(未 TLBI)", v2);
-    if (v2 == 0xAAAAU)
-        log_line("[TLB]", "仍读到旧值 0xAAAA → TLB 命中旧翻译");
-    else
-        log_line("[TLB]", "读到新值 → 本实现未保留旧 TLB 项");
+    v_stale = read_test_va();
+    log_reg("改 PTE 后(未 TLBI)", v_stale);
+    report_stale_or_new(v_stale);
 
+    /* 3) TLBI 后再读，应看到新映射 B */
     tlbi_vaae1is(VA_TEST);
     par = at_s1e1r(VA_TEST);
     print_par("TLBI 后 AT S1E1R", par);
-    v3 = *(volatile unsigned int *)VA_TEST;
-    log_reg("TLBI VAAE1IS 后", v3);
+    v_flushed = read_test_va();
+    log_reg("TLBI VAAE1IS 后", v_flushed);
 
-    /* BBM：先失效 → TLBI → 再建立新映射（§7.1） */
-    l3_test[0] = 0;
-    dsb_ish();
+    /* 4) BBM：先失效 → TLBI → 再建立 A；invalid→valid 不需要再次 TLBI */
+    unmap_test_va();
     tlbi_vaae1is(VA_TEST);
-    l3_test[0] = page_rw((unsigned long)test_page_a);
-    dsb_ish();
-    v4 = *(volatile unsigned int *)VA_TEST;
-    log_reg("BBM 重建为 A(不再 TLBI)", v4);
+    map_test_va_to(test_page_a);
+    v_bbm = read_test_va();
+    log_reg("BBM 重建为 test_page_a", v_bbm);
     log_line("[TLB]", "invalid→valid 不需要再次 TLBI，符合 §7.1");
 }
 
@@ -610,7 +695,7 @@ void main(void) {
     step8_tlb_bbm();
     step9_summary();
 
-    log_banner("AArch64 MMU 验证 完成");
+    log_banner("全部验证完成 (多级页表 + block/page + 属性/权限 + AT + TLBI/BBM)");
     while (1) {
         __asm__ volatile("wfe");
     }

@@ -54,6 +54,8 @@ make -C src/bare-metal run      # qemu 运行（程序末尾死循环，按 Ctrl
 ./scripts/build_all.sh --run    # 构建后再运行
 ```
 
+日志默认带 ANSI 颜色；需要纯文本时用 `NO_COLOR=1 make -C src/bare-metal build`。
+
 依赖：`aarch64-linux-gnu-gcc`、`qemu-system-aarch64`
 （`apt install gcc-aarch64-linux-gnu qemu-system-arm`）。
 

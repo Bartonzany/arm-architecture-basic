@@ -10,6 +10,9 @@ QEMU    ?= qemu-system-aarch64
 # -mgeneral-regs-only 禁用 FP/SIMD；march=armv8.2-a 以使用 ID_AA64MMFR2/CnP 等
 CFLAGS  := -O2 -ffreestanding -nostdlib -nostartfiles -fno-stack-protector \
            -fno-pic -fno-pie -march=armv8.2-a -mgeneral-regs-only
+ifneq ($(NO_COLOR),)
+CFLAGS  += -DNO_COLOR
+endif
 
 SRCDIR  := .
 OUTDIR  := ../../build/bare-metal

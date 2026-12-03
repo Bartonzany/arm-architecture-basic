@@ -84,7 +84,7 @@ if(err === null){
 
   // 最终控制台
   goto(STEPS.length-1);
-  ok(els.console.innerHTML.includes("验证 完成"), "最终控制台含完成横幅");
+  ok(els.console.innerHTML.includes("全部验证完成"), "最终控制台含完成横幅");
   ok(els.console.innerHTML.includes("TLBI") || els.console.innerHTML.includes("BBM"), "控制台含 TLBI/BBM 日志");
 }
 
