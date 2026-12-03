@@ -1,5 +1,5 @@
-# Makefile — MMU 内存属性验证裸机示例
-# 产物输出到 ../build/
+# Makefile — 裸机 AArch64 内存属性与特性示例（EL1 stage 1）
+# 源码在本目录，构建产物统一输出到 ../../build/bare-metal/
 
 CROSS   ?= aarch64-linux-gnu-
 CC      := $(CROSS)gcc
@@ -7,13 +7,15 @@ LD      := $(CROSS)ld
 OBJDUMP := $(CROSS)objdump
 QEMU    ?= qemu-system-aarch64
 
-# -mgeneral-regs-only：本示例不使能 FP/SIMD，禁止编译器用 FP 寄存器
+# -mgeneral-regs-only 禁用 FP/SIMD；march=armv8.2-a 以使用 DBM(§9.3)/HA 等
 CFLAGS  := -O2 -ffreestanding -nostdlib -nostartfiles -fno-stack-protector \
-           -fno-pic -fno-pie -march=armv8-a -mgeneral-regs-only
+           -fno-pic -fno-pie -march=armv8.2-a -mgeneral-regs-only
+ifneq ($(NO_COLOR),)
+CFLAGS  += -DNO_COLOR
+endif
 
 SRCDIR  := .
-OUTDIR  := ../build
-
+OUTDIR  := ../../build/bare-metal
 OBJS    := $(OUTDIR)/boot.o $(OUTDIR)/vector_table.o $(OUTDIR)/main.o
 TARGET  := $(OUTDIR)/kernel.elf
 
@@ -32,11 +34,11 @@ $(OUTDIR)/%.o: $(SRCDIR)/%.S | $(OUTDIR)
 $(OUTDIR)/%.o: $(SRCDIR)/%.c | $(OUTDIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-# QEMU -machine virt 默认 EL1 启动；-kernel 加载 ELF；-net none 避免缺 rom 报错。
-# -semihosting 使程序末尾的 SYS_EXIT 能让 qemu 正常退出，无需 Ctrl-C。
+# secure=on,virtualization=on：实现 EL3/EL2；boot.S 从 EL3 ERET 到 NS.EL1。
+# -cpu max 支持 DBM(§9.3)/HA(§9.2) 等 Armv8.1+ 特性；本示例只做 stage 1（VM=0）。
 run: $(TARGET)
-	$(QEMU) -machine virt -cpu cortex-a53 -nographic \
-	        -monitor none -net none -semihosting -kernel $(TARGET)
+	$(QEMU) -machine virt,secure=on,virtualization=on -cpu max -nographic \
+	        -monitor none -net none -kernel $(TARGET)
 
 disasm: $(TARGET)
 	$(OBJDUMP) -d --no-show-raw-insn $(TARGET) > $(OUTDIR)/kernel.dis

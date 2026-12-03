@@ -35,9 +35,13 @@ SECTIONS
 
     /* ---- 测试页：固定 0x4100_0000 起，每页 4KB ---- */
     . = 0x41000000;
-    read_only_page  = .; . += 0x1000;   /* 0x4100_0000  AP=只读   */
-    exec_never_page = .; . += 0x1000;   /* 0x4100_1000  PXN=1     */
-    af_page         = .; . += 0x1000;   /* 0x4100_2000  AF=0      */
-    normal_rw_page  = .; . += 0x1000;   /* 0x4100_3000  正常读写   */
+    read_only_page  = .; . += 0x1000;   /* 0x4100_0000  AP=只读      */
+    exec_never_page = .; . += 0x1000;   /* 0x4100_1000  PXN=1        */
+    af_page         = .; . += 0x1000;   /* 0x4100_2000  AF=0         */
+    normal_rw_page  = .; . += 0x1000;   /* 0x4100_3000  正常读写      */
+    dbm_page        = .; . += 0x1000;   /* 0x4100_4000  DBM=1(干净)  */
+    user_page       = .; . += 0x1000;   /* 0x4100_5000  EL0/EL1 都可读写 */
+    hier_page       = .; . += 0x1000;   /* 0x4100_6000  可执行(演示 PXNTable) */
+    alias_page      = .; . += 0x1000;   /* 0x4100_7000  别名(映射到 normal_rw_page) */
     _test_end       = .;
 }
