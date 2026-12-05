@@ -119,7 +119,7 @@ ok(byId["trace"].querySelectorAll(".phdr").length===10, "10 phase headers: "+byI
 ok(byId["vt"].querySelectorAll(".vcell").length===16, "16 vector cells");
 ok(byId["vt"].querySelectorAll(".vcell.live").length===1, "1 live vector slot");
 ok(byId["vt"].innerHTML.includes("current_el_sync_handler"), "+0x200 live handler");
-ok(byId["bfselect"].innerHTML.split("<option").length-1===17, "17 bfselect options: "+(byId["bfselect"].innerHTML.split("<option").length-1));
+ok(byId["bfselect"].innerHTML.split("<option").length-1===27, "27 bfselect options: "+(byId["bfselect"].innerHTML.split("<option").length-1));
 ok(byId["panv"].textContent.includes("PAN=0"), "PAN box init");
 
 const iEret = find(s=>s.ev && s.ev.kind==="eret" && s.ev.cause && s.ev.cause.includes("NS.EL1"));

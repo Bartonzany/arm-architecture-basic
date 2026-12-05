@@ -142,6 +142,7 @@ kbd{background:#21262d; border:1px solid var(--border); border-bottom-width:2px;
 .ts.chg{border-color:var(--hl)} .ts.chg .val{color:var(--hl)}
 #daifl span{padding:0 2px; color:var(--dimmer)}
 #daifl span.m{color:var(--irq); font-weight:700}
+#daifl .dv{color:var(--dimmer); font-size:10px}
 #xregs{display:grid; grid-template-columns:repeat(3,1fr); gap:2px 8px; font-family:ui-monospace,monospace; font-size:11.5px}
 #spgrid{margin-bottom:8px}
 
@@ -453,8 +454,8 @@ S({ph:5, pc:0x40001B88, code:'bl log_line + bl log_reg("读回 L3[2]")', loc:"ma
   L.ln("[OK]","HA=1：硬件自动置 AF=1，不产生异常"),
   L.reg("读回 L3[2]", 0x41002407)
 ]});
-S({ph:5, pc:0x40001B9C, code:"mrs ID_AA64MMFR1_EL1; 提取 HAFDBS（DBM 部分）", loc:"main.c", desc:"AF 演示完，同一步骤内探测脏状态硬件能力：ID_AA64MMFR1_EL1 = 0x0110012010312122，HAFDBS = bits[31:28] = 1：本 QEMU -cpu max 只实现 HA（AF 硬件更新），未实现 DBM（脏位硬件更新）。", w:{mmfr1:0x0110012010312122}, to:{pc:0x40001C00}, logs:[
-  L.reg("ID_AA64MMFR1_EL1", 0x0110012010312122),
+S({ph:5, pc:0x40001B9C, code:"mrs ID_AA64MMFR1_EL1; 提取 HAFDBS（DBM 部分）", loc:"main.c", desc:"AF 演示完，同一步骤内探测脏状态硬件能力：ID_AA64MMFR1_EL1 = 0x0010011010312122，HAFDBS = bits[31:28] = 1：本 QEMU -cpu max 只实现 HA（AF 硬件更新），未实现 DBM（脏位硬件更新）。", w:{mmfr1:0x0010011010312122}, to:{pc:0x40001C00}, logs:[
+  L.reg("ID_AA64MMFR1_EL1", 0x0010011010312122),
   L.dec("HAFDBS", 1),
   L.ln("[MMU]","本 QEMU HAFDBS=1，只实现 HA(§9.2)，未实现 DBM(§9.3)"),
   L.ln("[MMU]","DBM 概念：DBM=1 使 AP[2] 复用为脏位；写时硬件自动置 1，不触发权限故障")
@@ -511,7 +512,7 @@ const SYSGROUPS = [
   {t:"异常上下文", regs:[["spsr_el1","SPSR_EL1"],["elr_el1","ELR_EL1"],["esr_el1","ESR_EL1"],["far_el1","FAR_EL1"]]},
   {t:"L1 / L2 表", regs:[["l1_0","L1[0]（1GB 块）"],["l1_1","L1[1]（table→L2）"],["l2_blk","L2[i]（2MB 块）"],["l2_8","L2[8]（table→L3）"]]},
   {t:"L3 页表（8 测试页）", regs:[["l3_0","L3[0] read_only"],["l3_1","L3[1] exec_never"],["l3_2","L3[2] af_page"],["l3_3","L3[3] normal_rw"],["l3_4","L3[4] dbm"],["l3_5","L3[5] user"],["l3_6","L3[6] hier"],["l3_7","L3[7] alias"]]},
-  {t:"标志 / 数据", regs:[["g_test","[g_test] 当前测试"],["g_fault_ok","[g_fault_ok] 故障已处理"],["mmfr1","ID_AA64MMFR1_EL1"],["hierData","[hier_page] 内容"],["rwData","[normal_rw_page] 内容"]]},
+  {t:"标志 / 数据", regs:[["g_test","[g_test] 当前测试"],["g_fault_ok","[g_fault_ok] 故障已处理"],["pan","PSTATE.PAN"],["mmfr1","ID_AA64MMFR1_EL1"],["hierData","[hier_page] 内容"],["rwData","[normal_rw_page] 内容"]]},
   {t:"EL3/EL2 预置", regs:[["scr_el3","SCR_EL3"],["hcr_el2","HCR_EL2"],["spsr_el3","SPSR_EL3"],["elr_el3","ELR_EL3"]]}
 ];
 
@@ -655,18 +656,104 @@ const PTE_ROW = [
   F(1,0,"类型",{d:v=>({1:"01：block 块（L1/L2）",3:"11：page 页（L3）"}[num(v)]||"无效描述符")})
 ];
 
+const SCR_ROW = [
+  F(63,25,"RES0",{res:1}),
+  F(24,24,"NSE",{res:1,d:"RME 路由域选择"}),
+  F(23,19,"RES0",{res:1}),
+  F(18,18,"EEL2",{res:1,d:"1：启用安全 EL2（FEAT_SEL2）"}),
+  F(17,17,"RES0",{res:1}),
+  F(16,16,"APK",{res:1,d:"指针认证密钥使能"}),
+  F(15,15,"RES0",{res:1}),
+  F(14,14,"TWE",{res:1,d:"1：Trap WFE 到 EL3"}),
+  F(13,13,"TWI",{res:1,d:"1：Trap WFI 到 EL3"}),
+  F(12,12,"RES0",{res:1}),
+  F(11,11,"ST",{res:1,d:"Secure 自托管 trace"}),
+  F(10,10,"RW",{d:v=>num(v)?"1：下一级为 AArch64":"0：下一级为 AArch32"}),
+  F(9,9,"SIF",{res:1,d:"1：禁止低 EL 直接取指"}),
+  F(8,8,"HCE",{res:1,d:"1：HVC 使能"}),
+  F(7,7,"SMD",{res:1,d:"1：禁用 SMC"}),
+  F(6,4,"RES0",{res:1}),
+  F(3,3,"EA",{res:1,d:"1：SError 路由到 EL3"}),
+  F(2,2,"FIQ",{res:1,d:"1：FIQ 路由到 EL3"}),
+  F(1,1,"IRQ",{res:1,d:"1：IRQ 路由到 EL3"}),
+  F(0,0,"NS",{d:v=>num(v)?"1：ERET 后进非安全世界":"0：保持 Secure"})
+];
+const HCR_ROW = [
+  F(63,43,"RES0",{res:1}),
+  F(42,42,"NV",{res:1,d:"1：嵌套虚拟化"}),
+  F(41,35,"RES0",{res:1}),
+  F(34,34,"E2H",{res:1,d:"1：VHE"}),
+  F(33,32,"RES0",{res:1}),
+  F(31,31,"RW",{d:v=>num(v)?"1：低 EL 使用 AArch64":"0：AArch32"}),
+  F(30,30,"RES0",{res:1}),
+  F(29,29,"HCD",{res:1,d:"1：禁用 HVC"}),
+  F(28,28,"RES0",{res:1}),
+  F(27,27,"TGE",{res:1,d:"1：异常路由到 EL2"}),
+  F(26,26,"TVM",{res:1,d:"1：EL1 写 MMU 寄存器陷入 EL2"}),
+  F(25,19,"RES0",{res:1}),
+  F(18,18,"TID3",{res:1,d:"1：ID 寄存器访问陷入 EL2"}),
+  F(17,14,"RES0",{res:1}),
+  F(13,13,"TWI",{res:1,d:"1：WFI 陷入 EL2"}),
+  F(12,9,"RES0",{res:1}),
+  F(8,8,"VSE",{res:1,d:"注入 vSError"}),
+  F(7,7,"VI",{res:1,d:"注入 vIRQ"}),
+  F(6,6,"VF",{res:1,d:"注入 vFIQ"}),
+  F(5,5,"AMO",{res:1,d:"SError 路由 EL2"}),
+  F(4,4,"IMO",{res:1,d:"IRQ 路由 EL2"}),
+  F(3,3,"FMO",{res:1,d:"FIQ 路由 EL2"}),
+  F(2,1,"RES0",{res:1}),
+  F(0,0,"VM",{res:1,d:"1：启用 stage 2"})
+];
+const ELR_ROW = [F(63,0,"ELR",{d:"异常返回地址（ERET 目标）"})];
+const FAR_ROW = [F(63,0,"FAR",{d:"出错虚拟地址（data abort 时硬件写入）"})];
+const TTBR_ROW = [
+  F(63,48,"ASID",{res:1,d:"地址空间标识（本例未用）"}),
+  F(47,1,"BADDR",{d:v=>"翻译表基址字节地址 = 0x"+((typeof v==="bigint"?v:BigInt(num(v)))<<1n).toString(16).toUpperCase()}),
+  F(0,0,"CnP",{res:1,d:"1：表可跨核共享"})
+];
+const VBAR_ROW = [
+  F(63,11,"Base",{d:v=>"向量表字节地址 = 0x"+((typeof v==="bigint"?v:BigInt(num(v)))<<11n).toString(16).toUpperCase()}),
+  F(10,0,"RES0",{res:1})
+];
+const MMFR1_ROW = [
+  F(63,40,"扩展",{res:1,d:"更高位特性字段（本例不使用）"}),
+  F(39,36,"ETS",{res:1,d:"异常跟踪综合征（ETS）"}),
+  F(35,32,"TWED",{res:1,d:"WFE 超时延迟"}),
+  F(31,28,"HAFDBS",{d:v=>({0:"0：无硬件更新",1:"1：仅 HA（AF 硬件更新）← 本例实测",2:"2：HA + DBM"}[num(v)]||num(v))}),
+  F(27,24,"XNX",{res:1,d:"块级 XN 拆分"}),
+  F(23,20,"PAN",{d:v=>({0:"0：不支持",1:"1：PAN",2:"2：PAN+ATS1E1",3:"3：PAN+PAN2（本例 STEP6 用 PAN）"}[num(v)]||num(v))}),
+  F(19,16,"LOR",{res:1,d:"受限访问内存"}),
+  F(15,12,"HPD",{res:1,d:"层次化权限禁用"}),
+  F(11,8,"VHE",{d:v=>num(v)?"1：支持 VHE":"0：无"}),
+  F(7,4,"VMIDBits",{d:v=>({0:"8 位",2:"16 位"}[num(v)]||num(v))}),
+  F(3,0,"HADBS",{res:1,d:"旧编码槽位（以 HAFDBS 为准）"})
+];
+const PAN_ROW = [
+  F(63,1,"RES0",{res:1}),
+  F(0,0,"PAN",{d:v=>num(v)?"1：特权态禁止访问非特权可写数据（§7.1）":"0：特权态可直接访问非特权数据"})
+];
 const BF = {};
 BF.esr_el1 = {name:"ESR_EL1", row:ESR_ROW, note:"数据/指令中止的原因：EC=类别，ISS 含 WnR（读/写）与 FSC（fault 具体类型：权限/访问标志/对齐）。"};
 BF.spsr_el1 = {name:"SPSR_EL1", upper:SPSR_UPPER, low:SPSR_LOW, alt:SPSR_ALT, grid:true, note:"异常发生在 EL1 自身：硬件把 PSTATE 存进 SPSR_EL1。注意 bit22 的 PAN 也会被一并保存（STEP9）。"};
 BF.sctlr_el1 = {name:"SCTLR_EL1", row:SCTLR_ROW, note:"复位值 0x00C50838（M=0）。STEP2 置 M|C|I 开 MMU；STEP6 置/清 A 演示对齐开关。"};
 BF.mair_el1 = {name:"MAIR_EL1", row:MAIR_ROW, note:"8 个 8 位属性槽（§5）：本例用 0–3。描述符只存 3 位 AttrIndx 间接引用。0x00=nGnRnE（MMIO）、0xFF=Normal WB/WA（RAM）、0x44=Normal NC、0x0C=Device-GRE。"};
 BF.tcr_el1 = {name:"TCR_EL1", row:TCR_ROW, note:"翻译区形状：T0SZ=25（39 位 VA 三级）+ 4KB 粒度。HA 位（bit39）在 STEP7 开关，控制 AF 硬件更新。"};
+BF.scr_el3 = {name:"SCR_EL3", row:SCR_ROW, note:"boot.S 预置 0x401：RW(bit10)=1 + NS(bit0)=1 —— 一次 ERET 从 EL3 直达非安全 EL1（AArch64）。"};
+BF.hcr_el2 = {name:"HCR_EL2", row:HCR_ROW, note:"本例只设 RW(bit31)=1：经过 EL2 下降时保证 EL1 用 AArch64；VM=0（stage 2 关）。"};
+BF.spsr_el3 = {name:"SPSR_EL3", upper:SPSR_UPPER, low:SPSR_LOW, alt:SPSR_ALT, grid:true, note:"boot.S 预置 0x3C5：M=EL1h + DAIF 全屏蔽；ERET 后 EL1 按它恢复。"};
+BF.elr_el3 = {name:"ELR_EL3", row:ELR_ROW, note:"指向 el1_entry（0x4000003C）：这次 ERET 的目标地址。"};
+BF.elr_el1 = {name:"ELR_EL1", row:ELR_ROW, note:"异常返回地址：本例 AF 步骤软件置位后重试（ELR 不 +4）；PAN 步骤 +4 跳过被拦指令。"};
+BF.far_el1 = {name:"FAR_EL1", row:FAR_ROW, note:"data abort 时硬件写入的出错虚拟地址。"};
+BF.ttbr0_el1 = {name:"TTBR0_EL1", row:TTBR_ROW, note:"指向 L1 表基址 0x40003000（BADDR 字段 = 地址>>1）。"};
+BF.vbar_el1 = {name:"VBAR_EL1", row:VBAR_ROW, note:"指向 vector_table（0x40000800）：各属性故障都进 +0x200 的 current_el_sync_handler。"};
+BF.mmfr1 = {name:"ID_AA64MMFR1_EL1", row:MMFR1_ROW, note:"HAFDBS=1：本 QEMU 只实现 HA（AF 硬件更新，§9.2）未实现 DBM；PAN=3（STEP6 用）；VMIDBits=2（16 位 VMID）。"};
+BF.pan = {name:"PSTATE.PAN", row:PAN_ROW, note:"PAN 是 PSTATE 的一个位（在 SPSR 里占 bit22；msr pan 直接读写）。这里用简化的单比特视图显示 msr pan 写入的 0/1；SPSR_EL1 里的 bit22 是异常进入时它的快照。"};
 const PTENAMES = {l1_0:"L1[0]（1GB 块·Device）", l1_1:"L1[1]（table→L2）", l2_blk:"L2[i]（2MB 块·Normal）", l2_8:"L2[8]（table→L3，含 PXNTable）",
   l3_0:"L3[0] read_only", l3_1:"L3[1] exec_never", l3_2:"L3[2] af_page", l3_3:"L3[3] normal_rw", l3_4:"L3[4] dbm", l3_5:"L3[5] user", l3_6:"L3[6] hier", l3_7:"L3[7] alias"};
 for(const k in PTENAMES){
   BF[k] = {name:PTENAMES[k], row:PTE_ROW, note:"转换表描述符（64 位）。块描述符（L1/L2）与页描述符（L3）共用本布局；L2[8] 的 bit59 是 PXNTable（§2.1 层次化一票否决）。"};
 }
-const BFPRIORITY = ["esr_el1","spsr_el1","sctlr_el1","mair_el1","tcr_el1","l3_2","l3_0","l3_1","l3_3","l3_4","l3_5","l3_6","l3_7","l2_8","l1_0","l1_1","l2_blk"];
+const BFPRIORITY = ["esr_el1","far_el1","elr_el1","spsr_el1","pan","scr_el3","hcr_el2","spsr_el3","elr_el3","vbar_el1","sctlr_el1","mair_el1","tcr_el1","ttbr0_el1","mmfr1","l3_2","l3_0","l3_1","l3_3","l3_4","l3_5","l3_6","l3_7","l2_8","l1_0","l1_1","l2_blk"];
 
 let bfCur = "esr_el1", bfPre = null, bfChg = [];
 
@@ -989,6 +1076,10 @@ function renderRegs(changed){
       let title = "";
       if(k==="esr_el1") title = esrDecode(state[k]);
       if(k==="spsr_el1") title = spsrDecode(state[k]);
+      if(k==="spsr_el3") title = spsrDecode(state[k]);
+      if(k==="scr_el3" && state[k]!==null) title = "RW="+bitOf(state[k],10)+" NS="+bitOf(state[k],0);
+      if(k==="hcr_el2" && state[k]!==null) title = "RW="+bitOf(state[k],31)+" VM="+bitOf(state[k],0);
+      if(k==="pan"){ setVal("r-pan", state[k]===null?"—":(state[k]?"1":"0"), ch.has(k)); continue; }
       if(k==="sctlr_el1" && state[k]!==null) title = "M="+((state[k]>>0)&1)+" A="+((state[k]>>1)&1)+" C="+((state[k]>>2)&1)+" I="+((state[k]>>12)&1);
       if(k==="tcr_el1" && state[k]!==null) title = "HA="+bitOf(state[k],39);
       if(k.startsWith("l3_") || k.startsWith("l1_") || k.startsWith("l2_")){
@@ -1007,7 +1098,9 @@ function renderRegs(changed){
   $("v-el").textContent = "EL"+state.el;
   $("ts-el").classList.toggle("chg", ch.has("el"));
   const d = state.daif;
-  $("daifl").innerHTML = ["D","A","I","F"].map((c,i)=>'<span class="'+(((d>>(3-i))&1)?"m":"")+'">'+c+"</span>").join(" ");
+  $("daifl").innerHTML = ["D","A","I","F"].map((c,i)=>'<span class="'+(((d>>(3-i))&1)?"m":"")+'" title="'+c+"="+(d>>(3-i)&1)+'">'+c+"</span>").join(" ")
+    + ' <span class="dv">0b'+d.toString(2).padStart(4,"0")+'</span>';
+  $("ts-daif").title = "D="+((d>>3)&1)+" A="+((d>>2)&1)+" I="+((d>>1)&1)+" F="+(d&1)+"\n本例全程屏蔽中断：boot 置 SPSR_EL3=0x3C5（DAIF=1111），ERET 恢复进 PSTATE；\n异常进入再置 A/I=1（本已为 1，D/F 不变），ERET 又从 SPSR_EL1 恢复 1111；\n程序从不执行 msr daifclr —— 所以四盏灯全程点亮，这不是渲染错误。";
   $("ts-daif").classList.toggle("chg", ch.has("daif"));
   $("panv").textContent = state.pan ? "PAN=1" : "PAN=0";
   $("ts-pan").classList.toggle("chg", ch.has("pan"));

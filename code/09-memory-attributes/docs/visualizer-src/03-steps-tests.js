@@ -70,8 +70,8 @@ S({ph:5, pc:0x40001B88, code:'bl log_line + bl log_reg("读回 L3[2]")', loc:"ma
   L.ln("[OK]","HA=1：硬件自动置 AF=1，不产生异常"),
   L.reg("读回 L3[2]", 0x41002407)
 ]});
-S({ph:5, pc:0x40001B9C, code:"mrs ID_AA64MMFR1_EL1; 提取 HAFDBS（DBM 部分）", loc:"main.c", desc:"AF 演示完，同一步骤内探测脏状态硬件能力：ID_AA64MMFR1_EL1 = 0x0110012010312122，HAFDBS = bits[31:28] = 1：本 QEMU -cpu max 只实现 HA（AF 硬件更新），未实现 DBM（脏位硬件更新）。", w:{mmfr1:0x0110012010312122}, to:{pc:0x40001C00}, logs:[
-  L.reg("ID_AA64MMFR1_EL1", 0x0110012010312122),
+S({ph:5, pc:0x40001B9C, code:"mrs ID_AA64MMFR1_EL1; 提取 HAFDBS（DBM 部分）", loc:"main.c", desc:"AF 演示完，同一步骤内探测脏状态硬件能力：ID_AA64MMFR1_EL1 = 0x0010011010312122，HAFDBS = bits[31:28] = 1：本 QEMU -cpu max 只实现 HA（AF 硬件更新），未实现 DBM（脏位硬件更新）。", w:{mmfr1:0x0010011010312122}, to:{pc:0x40001C00}, logs:[
+  L.reg("ID_AA64MMFR1_EL1", 0x0010011010312122),
   L.dec("HAFDBS", 1),
   L.ln("[MMU]","本 QEMU HAFDBS=1，只实现 HA(§9.2)，未实现 DBM(§9.3)"),
   L.ln("[MMU]","DBM 概念：DBM=1 使 AP[2] 复用为脏位；写时硬件自动置 1，不触发权限故障")
