@@ -18,7 +18,7 @@ S({ph:0, pc:A.el1e+12, code:"bl main", loc:"boot.S:50 → main.c", desc:"进入 
 ]});
 
 S({ph:1, pc:0x400017B0, code:'bl log_step(1, "引导")', loc:"main.c step1", desc:"STEP 1：引导——一个阶段串起四件事：读默认属性（§2.2）→ 建 MAIR 槽（§5）→ 建三级表（§6）→ 开 MMU。", to:{pc:0x400017C8}, w:{x30:0x400017C8}, logs:[L.blank(), L.step(1,"引导：默认属性 + MAIR + 建表 + 开 MMU(§2.2/§3/§4/§5/§6)")]});
-S({ph:1, pc:0x400017C8, code:"mrs sctlr_el1（开 MMU 前）+ 说明", loc:"main.c step1", desc:"读出复位后的 SCTLR_EL1 = 0x00C50838（M=0）。MMU 关：没有转换表可查，所有数据访问一律按 Device-nGnRnE 处理（最严格：不聚合、不重排、不缓存）；取指可缓存性由 SCTLR.I 决定；权限默认全开。", to:{pc:0x40001800}, w:{x30:0x40001800}, logs:[
+S({ph:1, pc:0x400017C8, code:"mrs sctlr_el1（开 MMU 前）+ 说明", loc:"main.c step1", bf:"sctlr_el1", desc:"读出复位后的 SCTLR_EL1 = 0x00C50838（M=0）。MMU 关：没有转换表可查，所有数据访问一律按 Device-nGnRnE 处理（最严格：不聚合、不重排、不缓存）；取指可缓存性由 SCTLR.I 决定；权限默认全开。寄存器首次被程序访问——复位值从这一步起进入右侧面板与位域视图的展示。", to:{pc:0x40001800}, w:{x30:0x40001800, sctlr_el1:0xC50838}, logs:[
   L.reg("SCTLR_EL1", 0xC50838),
   L.ln("[MMU]","SCTLR.M=0：MMU 关，所有数据访问按 Device-nGnRnE 处理"),
   L.ln("[MMU]","取指按 SCTLR.I 决定可缓存性；权限默认全开(无表可查)")

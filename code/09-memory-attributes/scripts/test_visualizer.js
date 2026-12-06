@@ -132,9 +132,22 @@ const iBanner = find(s=>s.logs && s.logs.some(l=>l.k==="banner" && l.t.includes(
 __gotoIdx(iBanner);
 ok(byId["console"].innerHTML.includes("Granule"), "kv console");
 
+ok(byId["bfvalue"].innerHTML.includes("SCTLR_EL1") && byId["bfvalue"].innerHTML.includes("尚未写入"), "初始位域=SCTLR_EL1（尚未写入）: "+byId["bfvalue"].innerHTML);
+ok(byId["r-sctlr_el1"].textContent.includes("—"), "mrs 前 SCTLR 面板为 —: "+byId["r-sctlr_el1"].textContent);
 const iS1 = find(s=>s.code && s.code.includes("log_step(1"));
+__gotoIdx(iS1);
+ok(byId["r-sctlr_el1"].textContent.includes("—") && byId["r-tcr_el1"].textContent.includes("—"), "mrs 前全部为 —");
 __gotoIdx(iS1+1);
 ok(byId["console"].innerHTML.includes("SCTLR_EL1") && byId["console"].innerHTML.includes("= 0x0000000000c50838"), "SCTLR off value log");
+ok(byId["bfvalue"].innerHTML.includes("SCTLR_EL1") && byId["bfvalue"].innerHTML.includes("0x0000000000C50838"), "mrs 步位域显示 SCTLR 复位值: "+byId["bfvalue"].innerHTML);
+ok(byId["bfdecode"].innerHTML.includes("MMU 关"), "M=0 解码");
+ok(byId["bfwrap"].innerHTML.includes("set flip"), "mrs 揭示动画（红变绿）: "+(byId["bfwrap"].innerHTML.match(/set flip/g)||[]).length+" 个位格");
+ok(byId["bfchg"].textContent.includes("只读展示"), "只读展示说明: "+byId["bfchg"].textContent);
+ok(byId["bfdecode"].innerHTML.includes("WFE 不 trap"), "nTWE 复位说明");
+ok(byId["bfdecode"].innerHTML.includes("复位默认 0xC"), "RES0[23:20] 复位说明");
+ok(byId["bfdecode"].innerHTML.includes("复位默认 0x20"), "RES0[11:6] 复位说明");
+ok(byId["bfdecode"].innerHTML.includes("架构上应读 0"), "RES0 架构说明");
+ok(byId["bfdecode"].innerHTML.includes("SP 对齐检查开"), "SA 复位说明");
 ok(byId["r-sctlr_el1"].textContent.includes("0x0000000000C50838"), "SCTLR reg display: "+byId["r-sctlr_el1"].textContent);
 
 const iL1_0 = find(s=>s.code && s.code.includes("L1[0]"));

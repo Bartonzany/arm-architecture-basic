@@ -1,6 +1,6 @@
 
 const SYSGROUPS = [
-  {t:"EL1 MMU 控制", regs:[["sctlr_el1","SCTLR_EL1"],["tcr_el1","TCR_EL1"],["mair_el1","MAIR_EL1"],["ttbr0_el1","TTBR0_EL1"],["vbar_el1","VBAR_EL1"]]},
+  {t:"EL1 MMU 控制（复位值在首次访问时点亮）", regs:[["sctlr_el1","SCTLR_EL1"],["tcr_el1","TCR_EL1"],["mair_el1","MAIR_EL1"],["ttbr0_el1","TTBR0_EL1"],["vbar_el1","VBAR_EL1"]]},
   {t:"异常上下文", regs:[["spsr_el1","SPSR_EL1"],["elr_el1","ELR_EL1"],["esr_el1","ESR_EL1"],["far_el1","FAR_EL1"]]},
   {t:"L1 / L2 表", regs:[["l1_0","L1[0]（1GB 块）"],["l1_1","L1[1]（table→L2）"],["l2_blk","L2[i]（2MB 块）"],["l2_8","L2[8]（table→L3）"]]},
   {t:"L3 页表（8 测试页）", regs:[["l3_0","L3[0] read_only"],["l3_1","L3[1] exec_never"],["l3_2","L3[2] af_page"],["l3_3","L3[3] normal_rw"],["l3_4","L3[4] dbm"],["l3_5","L3[5] user"],["l3_6","L3[6] hier"],["l3_7","L3[7] alias"]]},
@@ -87,22 +87,22 @@ const ESR_ROW = [
   }})
 ];
 const SCTLR_ROW = [
-  F(31,26,"RES0",{res:1}),
-  F(25,25,"EE",{res:1}),
-  F(24,24,"E0E",{res:1}),
-  F(23,20,"RES0",{res:1}),
-  F(19,19,"WXN",{res:1}),
-  F(18,18,"nTWE",{res:1}),
-  F(17,17,"RES0",{res:1}),
-  F(16,16,"nTWI",{res:1}),
-  F(15,13,"RES0",{res:1}),
-  F(12,12,"I",{d:v=>num(v)?"1：I-cache 开":"0：I-cache 关"}),
-  F(11,6,"RES0",{res:1}),
-  F(5,5,"RES0",{res:1}),
-  F(4,4,"SA0",{res:1}),
-  F(3,3,"SA",{res:1}),
-  F(2,2,"C",{d:v=>num(v)?"1：D-cache 开":"0：D-cache 关"}),
-  F(1,1,"A",{d:v=>num(v)?"1：对齐检查开——Normal 内存非对齐访问 → 对齐故障 ← §10":"0：允许 Normal 非对齐（硬件拆分访问）"}),
+  F(31,26,"RES0",{res:1, d:"保留位"}),
+  F(25,25,"EE",{d:v=>num(v)?"1：整体大端":"0：整体小端（本例）"}),
+  F(24,24,"E0E",{d:v=>num(v)?"1：EL0 数据访问大端":"0：EL0 小端"}),
+  F(23,20,"RES0",{res:1, d:"保留位；QEMU 复位默认 0xC（bits 22/23，AArch32 视图兼容遗留，架构上应读 0）"}),
+  F(19,19,"WXN",{d:v=>num(v)?"1：可写区域不可执行":"0：不限制（本例）"}),
+  F(18,18,"nTWE",{d:v=>num(v)?"1：WFE 不 trap（QEMU 复位默认 1）":"0：WFE trap 到 EL1"}),
+  F(17,17,"RES0",{res:1, d:"保留位"}),
+  F(16,16,"nTWI",{d:v=>num(v)?"1：WFI 不 trap（QEMU 复位默认 1）":"0：WFI trap 到 EL1"}),
+  F(15,13,"RES0",{res:1, d:"保留位"}),
+  F(12,12,"I",{d:v=>num(v)?"1：I-cache 开（STEP1 置位）":"0：I-cache 关（复位默认）"}),
+  F(11,6,"RES0",{res:1, d:"保留位；QEMU 复位默认 0x20（bit11，AArch32 Z 分支预测位 RAO 遗留），架构上应读 0"}),
+  F(5,5,"RES0",{res:1, d:"保留位；QEMU 复位默认置 1（AArch32 视图兼容遗留），架构上应读 0"}),
+  F(4,4,"SA0",{d:v=>num(v)?"1：EL0 SP 对齐检查开（QEMU 复位默认 1）":"0：EL0 SP 对齐不检查"}),
+  F(3,3,"SA",{d:v=>num(v)?"1：SP 对齐检查开（QEMU 复位默认 1）":"0：SP 对齐不检查"}),
+  F(2,2,"C",{d:v=>num(v)?"1：D-cache 开（STEP1 置位）":"0：D-cache 关（复位默认）"}),
+  F(1,1,"A",{d:v=>num(v)?"1：对齐检查开——Normal 内存非对齐访问 → 对齐故障 ← §10":"0：允许 Normal 非对齐（复位默认，STEP4 演示开关）"}),
   F(0,0,"M",{d:v=>num(v)?"1：MMU 开——按页表属性翻译 ← §5/§6":"0：MMU 关——默认 Device-nGnRnE"})
 ];
 const MAIR_ROW = [
@@ -116,29 +116,29 @@ const MAIR_ROW = [
   F(7,0,"Attr0",{d:v=>mairDesc(num(v))})
 ];
 const TCR_ROW = [
-  F(63,40,"RES0",{res:1}),
+  F(63,40,"RES0",{res:1, d:"保留位"}),
   F(39,39,"HA",{d:v=>num(v)?"1：AF 硬件更新（§9.2）——MMU 自动置 AF，不故障 ← STEP7":"0：软件管理 AF（AF=0 页首次访问 → 故障）"}),
-  F(38,16,"RES0",{res:1}),
+  F(38,16,"RES0",{res:1, d:"保留位（TG1/SH1/ORGN1/IRGN1/T1SZ 等，本例全 0）"}),
   F(15,14,"TG0",{d:v=>"粒度（0=4KB）"}),
   F(13,12,"SH0",{d:"表可共享性"}),
   F(11,10,"ORGN0",{d:"外层 cache 属性"}),
   F(9,8,"IRGN0",{d:"内层 cache 属性"}),
-  F(7,6,"RES0",{res:1}),
+  F(7,6,"RES0",{res:1, d:"保留位"}),
   F(5,0,"T0SZ",{d:v=>"VA 位宽 = 64−"+num(v)+" = "+(64-num(v))+" 位（L1 起始三级翻译）"})
 ];
 const PTE_ROW = [
-  F(63,55,"RES0",{res:1}),
+  F(63,55,"RES0",{res:1, d:"保留位"}),
   F(54,54,"UXN",{d:v=>num(v)?"1：EL0 不可执行":"0：EL0 可执行"}),
   F(53,53,"PXN",{d:v=>num(v)?"1：EL1 不可执行 ← §7.2 关键位":"0：EL1 可执行"}),
   F(52,52,"Contig",{res:1,d:"连续位（本例未用）"}),
   F(51,51,"DBM",{d:v=>num(v)?"1：脏位修饰符（AP[2] 复用，§9.3）":"0：不用脏位"}),
   F(50,12,"输出地址",{d:v=>"物理页帧（左移 12 位 = 0x"+((typeof v==="bigint"?v:BigInt(v))<<12n).toString(16).toUpperCase()+"）"}),
-  F(11,11,"nG",{res:1}),
+  F(11,11,"nG",{res:1, d:"非全局（TLB ASID 标记，本例 0）"}),
   F(10,10,"AF",{d:v=>num(v)?"1：已访问":"0：未访问——HA=0 时首次访问触发访问标志故障 ← §9"}),
-  F(9,8,"SH",{res:1}),
+  F(9,8,"SH",{res:1, d:"可共享性（本例 0）"}),
   F(7,6,"AP",{d:v=>apDesc(num(v))}),
-  F(5,5,"NS",{res:1}),
-  F(4,4,"RES0",{res:1}),
+  F(5,5,"NS",{res:1, d:"非安全位（仅 Secure 状态有效，本例 0）"}),
+  F(4,4,"RES0",{res:1, d:"保留位"}),
   F(3,2,"AttrIndx",{d:v=>{
     const i = num(v);
     const m = state.mair_el1;
@@ -247,7 +247,7 @@ for(const k in PTENAMES){
 }
 const BFPRIORITY = ["esr_el1","far_el1","elr_el1","spsr_el1","pan","scr_el3","hcr_el2","spsr_el3","elr_el3","vbar_el1","sctlr_el1","mair_el1","tcr_el1","ttbr0_el1","mmfr1","l3_2","l3_0","l3_1","l3_3","l3_4","l3_5","l3_6","l3_7","l2_8","l1_0","l1_1","l2_blk"];
 
-let bfCur = "esr_el1", bfPre = null, bfChg = [];
+let bfCur = "sctlr_el1", bfPre = null, bfChg = [];
 
 function cellCore(f, val, old, alt){
   const w = f.h-f.l+1;
@@ -274,14 +274,23 @@ function bitOwner(def, b){
 }
 function renderBitfield(pre, changed){
   bfPre = pre; bfChg = changed || [];
-  if($("bfauto").checked && bfChg.length){
-    for(const k of BFPRIORITY){ if(bfChg.includes(k)){ bfCur = k; break; } }
-    $("bfselect").value = bfCur;
+  const hint = STEPS[idx] ? STEPS[idx].bf : null;
+  let reveal = false;
+  if($("bfauto").checked){
+    if(hint && BF[hint]){
+      bfCur = hint;
+      reveal = true;
+      $("bfselect").value = bfCur;
+    } else if(bfChg.length){
+      for(const k of BFPRIORITY){ if(bfChg.includes(k)){ bfCur = k; break; } }
+      $("bfselect").value = bfCur;
+    }
   }
   const def = BF[bfCur];
   if(!def) return;
   const val = state[bfCur];
   const old = (pre===null||pre===undefined) ? null : pre[bfCur];
+  const animOld = reveal ? null : old;
 
   $("bfvalue").innerHTML = '<span class="bfc">'+def.name+"</span> = "+(val===null?"—（尚未写入，继续单步观察）":hx16(val));
 
@@ -292,21 +301,23 @@ function renderBitfield(pre, changed){
     for(let b=0;b<64;b++){
       if(bitOf(val,b)!==bitOf(ov,b)) xs.push("bit"+b+(bitOwner(def,b)?"("+bitOwner(def,b)+")":"")+": "+bitOf(ov,b)+"→"+bitOf(val,b));
     }
-    chgTxt = xs.length ? "本步位变化："+xs.join(" · ") : (bfChg.includes(bfCur)?"本步重写了该寄存器（值未变）":"本步该寄存器无变化");
+    if(reveal) chgTxt = "只读展示——复位值首次点亮（本步仅 mrs 读取，未写入）";
+    else if(xs.length) chgTxt = "本步位变化："+xs.join(" · ");
+    else chgTxt = bfChg.includes(bfCur)?"本步重写了该寄存器（值未变）":"本步该寄存器无变化";
   }
   $("bfchg").textContent = chgTxt;
 
   let h = "";
   if(def.grid){
     h += '<div class="bflbl">bits 63 … 28</div>';
-    h += '<div class="bfrow">'+def.upper.map(f=>fcell(f,val,old,false)).join("")+"</div>";
+    h += '<div class="bfrow">'+def.upper.map(f=>fcell(f,val,animOld,false)).join("")+"</div>";
     h += '<div class="bflbl">bits 27 … 0 —— AArch64 视图（本示例实际状态）</div>';
-    h += '<div class="bfgrid">'+def.low.map(f=>gcell(f,val,old,false)).join("")+"</div>";
+    h += '<div class="bfgrid">'+def.low.map(f=>gcell(f,val,animOld,false)).join("")+"</div>";
     h += '<div class="bflbl">bits 27 … 0 —— AArch32 视图（对照参考）</div>';
-    h += '<div class="bfgrid">'+def.alt.map(f=>gcell(f,val,old,true)).join("")+"</div>";
+    h += '<div class="bfgrid">'+def.alt.map(f=>gcell(f,val,animOld,true)).join("")+"</div>";
   } else {
     h += '<div class="bflbl">bits '+(def.row[0].h)+" … 0</div>";
-    h += '<div class="bfrow">'+def.row.map(f=>fcell(f,val,old,false)).join("")+"</div>";
+    h += '<div class="bfrow">'+def.row.map(f=>fcell(f,val,animOld,false)).join("")+"</div>";
   }
   $("bfwrap").innerHTML = h;
 
@@ -322,6 +333,7 @@ function renderBitfield(pre, changed){
       const chg = fv!==ov;
       let m = "";
       if(f.d){ m = (typeof f.d==="function") ? f.d(fv, val) : f.d; }
+      if(!m && f.res){ m = "保留位；非零为复位/遗留默认值（架构上应读 0）"; }
       dh += '<div class="bde'+(chg?" chg":"")+'"><span class="n">'+f.n+'</span><span class="b">['+bitrange(f)+']</span><span class="v">= '+fvstr(fv,w)+'</span><span class="m">'+m+"</span></div>";
     }
     if(def.note) dh += '<div class="bde"><span class="m">'+def.note+"</span></div>";
@@ -334,7 +346,7 @@ function freshState(){
   const st = {pc:A.start, el:3, mode:"EL3h", daif:15, secure:true, sp:0, pan:0,
     spEl1:null, spEl3:null,
     scr_el3:0x30, hcr_el2:null, spsr_el3:null, elr_el3:null,
-    sctlr_el1:0xC50838, tcr_el1:null, mair_el1:null, ttbr0_el1:null, vbar_el1:null,
+    sctlr_el1:null, tcr_el1:null, mair_el1:null, ttbr0_el1:null, vbar_el1:null,
     spsr_el1:null, elr_el1:null, esr_el1:null, far_el1:null,
     l1_0:null, l1_1:null, l2_blk:null, l2_8:null,
     l3_0:null, l3_1:null, l3_2:null, l3_3:null, l3_4:null, l3_5:null, l3_6:null, l3_7:null,
